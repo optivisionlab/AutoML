@@ -213,3 +213,6 @@ src/frontend/components.json
 
 # img
 src/frontend/packages/image_gt
+
+# File kết quả benchmark
+benchmark_artifacts/ 
