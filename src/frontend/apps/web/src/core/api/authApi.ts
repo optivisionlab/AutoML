@@ -158,7 +158,10 @@ export const authApi = baseApi.injectEndpoints({
 export const getGoogleLoginUrl = (baseUrl?: string): string => {
   const base =
     baseUrl || getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-  const cleanBase = base.replace(/\/+$/, "");
+  let cleanBase = base;
+  while (cleanBase.endsWith("/")) {
+    cleanBase = cleanBase.slice(0, -1);
+  }
   return cleanBase.endsWith("/api/v1")
     ? `${cleanBase}/auth/google`
     : `${cleanBase}/api/v1/auth/google`;

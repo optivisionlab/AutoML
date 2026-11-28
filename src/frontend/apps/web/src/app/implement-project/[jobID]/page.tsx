@@ -236,7 +236,10 @@ export default function ModelServingWorkbenchPage() {
       formData.append("file", batchFile);
 
       const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-      const cleanBase = base.replace(/\/+$/, "");
+      let cleanBase = base;
+      while (cleanBase.endsWith("/")) {
+        cleanBase = cleanBase.slice(0, -1);
+      }
       const predictUrl = cleanBase.endsWith("/api/v1")
         ? `${cleanBase}/inference/models/${jobId}/predict/file`
         : `${cleanBase}/api/v1/inference/models/${jobId}/predict/file`;
@@ -271,7 +274,10 @@ export default function ModelServingWorkbenchPage() {
 
     try {
       const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-      const cleanBase = base.replace(/\/+$/, "");
+      let cleanBase = base;
+      while (cleanBase.endsWith("/")) {
+        cleanBase = cleanBase.slice(0, -1);
+      }
       const prefix = cleanBase.endsWith("/api/v1") ? cleanBase : `${cleanBase}/api/v1`;
 
       let endpoint = "";
