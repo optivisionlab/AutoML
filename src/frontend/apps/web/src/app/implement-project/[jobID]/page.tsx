@@ -2,12 +2,8 @@
 
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
-<<<<<<< HEAD
 import { useSession } from "next-auth/react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/shared/components/ui/card";
-=======
 import { Card, CardHeader, CardTitle, CardDescription } from "@/shared/components/ui/card";
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
@@ -242,7 +238,10 @@ export default function ModelServingWorkbenchPage() {
       formData.append("file", batchFile);
 
       const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-      const cleanBase = base.replace(/\/+$/, "");
+      let cleanBase = base;
+      while (cleanBase.endsWith("/")) {
+        cleanBase = cleanBase.slice(0, -1);
+      }
       const predictUrl = cleanBase.endsWith("/api/v1")
         ? `${cleanBase}/inference/models/${jobId}/predict/file`
         : `${cleanBase}/api/v1/inference/models/${jobId}/predict/file`;
@@ -278,7 +277,10 @@ export default function ModelServingWorkbenchPage() {
 
     try {
       const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-      const cleanBase = base.replace(/\/+$/, "");
+      let cleanBase = base;
+      while (cleanBase.endsWith("/")) {
+        cleanBase = cleanBase.slice(0, -1);
+      }
       const prefix = cleanBase.endsWith("/api/v1") ? cleanBase : `${cleanBase}/api/v1`;
 
       let endpoint = "";
@@ -517,7 +519,7 @@ echo $result;`,
                   onClick={() =>
                     handleCopy(
                       deployment?.endpoint_url ||
-                        `http://localhost:9999/api/v1/inference/models/${jobId}/predict`,
+                      `http://localhost:9999/api/v1/inference/models/${jobId}/predict`,
                       "endpoint",
                     )
                   }

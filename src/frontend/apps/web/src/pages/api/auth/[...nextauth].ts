@@ -4,10 +4,13 @@ import { jwtDecode } from "jwt-decode";
 import { getPublicEnv } from "@/core/config/publicEnv";
 
 const getBaseApiUrl = (): string => {
-  const base =
+  let base =
     process.env.INTERNAL_API_URL ||
     getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-  return base.replace(/\/+$/, "");
+  while (base.endsWith("/")) {
+    base = base.slice(0, -1);
+  }
+  return base;
 };
 
 const getEndpoint = (path: string): string => {

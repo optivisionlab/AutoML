@@ -23,9 +23,17 @@ export async function downloadApiFile({
   baseUrl = "",
   onProgress,
 }: DownloadApiFileOptions): Promise<void> {
+  let cleanBaseUrl = baseUrl;
+  while (cleanBaseUrl.endsWith("/")) {
+    cleanBaseUrl = cleanBaseUrl.slice(0, -1);
+  }
+  let cleanPath = url;
+  while (cleanPath.startsWith("/")) {
+    cleanPath = cleanPath.slice(1);
+  }
   const fullUrl = url.startsWith("http://") || url.startsWith("https://")
     ? url
-    : `${baseUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
+    : `${cleanBaseUrl}/${cleanPath}`;
 
   const authToken =
     token ??
