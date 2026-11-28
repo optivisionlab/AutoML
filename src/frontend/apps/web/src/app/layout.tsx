@@ -22,11 +22,7 @@ export const metadata: Metadata = {
       { url: "/favicon.ico" },
       { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
       { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
-<<<<<<< HEAD
-      { url: "/logoHautoMLNotext.png" },
-=======
       { url: "/android-chrome-192x192.png", sizes: "192x192", type: "image/png" },
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
     ],
     apple: [
       { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },

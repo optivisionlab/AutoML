@@ -59,8 +59,7 @@ Choose the setup that best fits your workflow:
     # 3. Frontend (set NEXT_PUBLIC_BASE_API=http://localhost:9999/api/v1 in apps/web/.env)
     cd src/frontend
     cp apps/web/temp.env apps/web/.env
-    docker build -t hautoml-frontend .
-    docker run -d --name hautoml_frontend --network hautoml_net --env-file apps/web/.env -p 3000:3000 hautoml-frontend
+    docker compose up -d --build
     ```
 
 === "Local Development"

@@ -1,11 +1,7 @@
 import { createApi } from "@reduxjs/toolkit/query/react";
 import type { BaseQueryFn } from "@reduxjs/toolkit/query";
-<<<<<<< HEAD
-import { getSession, signOut } from "next-auth/react";
-=======
 import { getSession } from "next-auth/react";
 import { getPublicEnv } from "@/core/config/publicEnv";
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
 import {
   createApiClient,
   createPublicClient,
@@ -53,23 +49,6 @@ export const axiosClient = createApiClient({
   baseUrl: () => getPublicEnv("NEXT_PUBLIC_BASE_API"),
   getToken: getAuthToken,
 });
-
-// Xử lý tự động khi token bị hết hạn hoặc không hợp lệ (401)
-axiosClient.interceptors.response.use(
-  (response) => response,
-  async (error) => {
-    if (
-      error.response?.status === 401 &&
-      typeof window !== "undefined" &&
-      !window.location.pathname.startsWith("/login") &&
-      !window.location.pathname.startsWith("/register")
-    ) {
-      console.warn("[Auth] Phiên đăng nhập đã hết hạn (401), tự động đăng xuất...");
-      await signOut({ callbackUrl: "/login" });
-    }
-    return Promise.reject(error);
-  }
-);
 
 // Public client without authentication token
 export const publicClient = createPublicClient(

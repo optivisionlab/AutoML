@@ -161,21 +161,13 @@ export const createDatasetService = (client: AxiosInstance) => ({
     };
     const res = await client.post<StartTrainingResponse>(
       `/api/v1/datasets/${id}/training`,
-<<<<<<< HEAD
-      config,
-=======
       bodyPayload,
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
     );
     return res.data;
   },
 
   // 4.5 POST /api/v1/datasets/database/connect
   connectDatabase: async (payload: ConnectDBPayload): Promise<ConnectDBResponse> => {
-<<<<<<< HEAD
-    const res = await client.post<ConnectDBResponse>(
-      "/api/v1/datasets/database/connect",
-=======
     try {
       const res = await client.post<ConnectDBResponse>("/api/v1/datasets/database/connect", payload);
       return res.data;
@@ -194,7 +186,6 @@ export const createDatasetService = (client: AxiosInstance) => ({
   getTableInfo: async (payload: TableInfoRequest): Promise<TableInfoResponse> => {
     const res = await client.post<TableInfoResponse>(
       "/api/v1/datasets/database/table-info",
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       payload,
     );
     return res.data;
@@ -204,13 +195,6 @@ export const createDatasetService = (client: AxiosInstance) => ({
   importDatabaseTable: async (
     payload: ImportDatabaseTablePayload,
   ): Promise<ImportDatabaseTableResponse> => {
-<<<<<<< HEAD
-    const res = await client.post<ImportDatabaseTableResponse>(
-      "/api/v1/datasets/database/import",
-      payload,
-    );
-    return res.data;
-=======
     try {
       const res = await client.post<ImportDatabaseTableResponse>(
         "/api/v1/datasets/database/import",
@@ -229,7 +213,6 @@ export const createDatasetService = (client: AxiosInstance) => ({
         throw err;
       }
     }
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
   },
 
   // Legacy compatibility methods

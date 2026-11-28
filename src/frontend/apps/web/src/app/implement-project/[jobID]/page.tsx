@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
-import { useSession } from "next-auth/react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/shared/components/ui/card";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -46,7 +45,6 @@ type TabKey = "snippets" | "realtime" | "batch" | "export";
 
 export default function ModelServingWorkbenchPage() {
   const params = useParams();
-  const { data: session } = useSession();
   const rawId = params?.jobID;
   const jobId = Array.isArray(rawId) ? rawId[0] : rawId || "";
 
@@ -238,10 +236,7 @@ export default function ModelServingWorkbenchPage() {
       formData.append("file", batchFile);
 
       const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-      let cleanBase = base;
-      while (cleanBase.endsWith("/")) {
-        cleanBase = cleanBase.slice(0, -1);
-      }
+      const cleanBase = base.replace(/\/+$/, "");
       const predictUrl = cleanBase.endsWith("/api/v1")
         ? `${cleanBase}/inference/models/${jobId}/predict/file`
         : `${cleanBase}/api/v1/inference/models/${jobId}/predict/file`;
@@ -251,7 +246,6 @@ export default function ModelServingWorkbenchPage() {
         defaultFileName: `predicted_${batchFile.name}`,
         method: "POST",
         dataPayload: formData,
-        token: (session?.user as any)?.access_token,
       });
 
       toast({
@@ -277,10 +271,7 @@ export default function ModelServingWorkbenchPage() {
 
     try {
       const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
-      let cleanBase = base;
-      while (cleanBase.endsWith("/")) {
-        cleanBase = cleanBase.slice(0, -1);
-      }
+      const cleanBase = base.replace(/\/+$/, "");
       const prefix = cleanBase.endsWith("/api/v1") ? cleanBase : `${cleanBase}/api/v1`;
 
       let endpoint = "";
@@ -301,7 +292,6 @@ export default function ModelServingWorkbenchPage() {
         url: endpoint,
         defaultFileName: defaultName,
         method: "GET",
-        token: (session?.user as any)?.access_token,
       });
 
       toast({
@@ -519,7 +509,7 @@ echo $result;`,
                   onClick={() =>
                     handleCopy(
                       deployment?.endpoint_url ||
-                      `http://localhost:9999/api/v1/inference/models/${jobId}/predict`,
+                        `http://localhost:9999/api/v1/inference/models/${jobId}/predict`,
                       "endpoint",
                     )
                   }

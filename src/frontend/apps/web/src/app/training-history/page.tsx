@@ -37,11 +37,6 @@ import {
 
 import PaginationCustom from "@/shared/components/common/Panigation";
 import UploadPredictBox from "@/shared/components/common/UploadPredictBox";
-<<<<<<< HEAD
-import { useGetLegacyJobsByUserIdQuery } from "@/core/api/jobApi";
-import { useGetCurrentUserQuery } from "@/core/api/authApi";
-import { Activity, CheckCircle2, Clock3, Gauge, Search, XCircle } from "lucide-react";
-=======
 import {
   useCancelTrainingJobMutation,
   useGetJobsQuery,
@@ -65,7 +60,6 @@ import {
   Search,
   XCircle,
 } from "lucide-react";
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
 import { useLocale, useTranslations } from "next-intl";
 import { useAppSettings } from "@/shared/hooks/useAppSettings";
 import { useToast } from "@/shared/hooks/use-toast";
@@ -141,15 +135,6 @@ const TrainingHistory = () => {
   const [focusedJobId, setFocusedJobId] = useState<string | null>(null);
   const [flashJobId, setFlashJobId] = useState<string | null>(null);
 
-<<<<<<< HEAD
-  const { data: userMeResponse } = useGetCurrentUserQuery(undefined, {
-    skip: !session?.user,
-  });
-  const userId = session?.user?.id || userMeResponse?.data?._id || userMeResponse?.data?.id;
-
-  const { data: jobs = [], isLoading, refetch } = useGetLegacyJobsByUserIdQuery(
-    userId ?? undefined,
-=======
   const {
     data: jobsResponse,
     isLoading,
@@ -161,7 +146,6 @@ const TrainingHistory = () => {
       page_size: 100,
       sort_time: sortAsc ? "asc" : "desc",
     },
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
     { skip: !session?.user },
   );
 

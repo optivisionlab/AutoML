@@ -361,15 +361,6 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
 
   const chartData = useMemo(() => {
     if (leaderboardModels.length === 0) return [];
-<<<<<<< HEAD
-    return leaderboardModels.map((m) => {
-      const row: Record<string, string | number> = { name: m.model_name };
-      Object.keys(metricsConfig).forEach((mKey) => {
-        const val = m.scores[mKey] ?? (m.scores as any)?.[`${mKey}_macro`];
-        if (typeof val === "number") {
-          row[mKey] = parseFloat(val.toFixed(4));
-        }
-=======
     return leaderboardModels
       .filter((m) => Object.keys(m.scores).length > 0)
       .map((m) => {
@@ -381,7 +372,6 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
           }
         });
         return row;
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       });
   }, [leaderboardModels, metricsConfig]);
 

@@ -215,27 +215,15 @@ export const inferenceApi = baseApi.injectEndpoints({
       },
       invalidatesTags: ["Inference"],
     }),
-<<<<<<< HEAD
-    cancelJob: builder.mutation<BaseResponse<{ status: string; job_id: string }>, string>({
-=======
 
     // 6.2 POST /api/v1/inference/jobs/{id}/cancel (also available as cancelJob in jobApi)
     cancelPrediction: builder.mutation<CancelJobResponse, string>({
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       query: (jobId) => ({
         url: `/api/v1/inference/jobs/${jobId}/cancel`,
         method: "POST",
       }),
       invalidatesTags: ["Job", "Inference"],
     }),
-<<<<<<< HEAD
-    cancelPrediction: builder.mutation<BaseResponse<{ status: string; job_id: string }>, string>({
-      query: (jobId) => ({
-        url: `/api/v1/inference/jobs/${jobId}/cancel`,
-        method: "POST",
-      }),
-      invalidatesTags: ["Job", "Inference"],
-=======
 
     // 6.8 GET /api/v1/inference/models/{id}/export/notebook
     exportNotebook: builder.mutation<PredictionFile, string>({
@@ -328,14 +316,12 @@ export const inferenceApi = baseApi.injectEndpoints({
           return { error: { data: "Export model artifact failed" } };
         }
       },
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
     }),
   }),
 });
 
 export const {
   useActivateModelMutation,
-  useCancelJobMutation,
   useCancelPredictionMutation,
   useExportDockerMutation,
   useExportModelMutation,

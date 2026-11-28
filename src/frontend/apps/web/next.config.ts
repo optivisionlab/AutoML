@@ -26,7 +26,6 @@ const nextConfig: NextConfig = {
     return config;
   },
   images: {
-    unoptimized: true,
     domains: [
       "developers.google.com",
       "avatars.githubusercontent.com",

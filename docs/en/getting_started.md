@@ -125,19 +125,14 @@ This launches `headnode` (GCS port `7776`, Ray Client `7777`) and 2 `workernode`
 
 ### Step 5: Build and Run the Frontend Container
 
+The frontend in `src/frontend/` uses a Next.js standalone build (`node:22-alpine`) and attaches to `hautoml_net` via `src/frontend/docker-compose.yaml` (default port `3000`, configurable via `FRONTEND_PORT`):
+
 ```bash
 cd src/frontend
 cp apps/web/temp.env apps/web/.env
 # Set NEXT_PUBLIC_BASE_API=http://localhost:9999/api/v1 in apps/web/.env
 
-docker build -t hautoml-frontend .
-docker run -d \
-  --name hautoml_frontend \
-  --network hautoml_net \
-  --env-file apps/web/.env \
-  -p 3000:3000 \
-  --restart unless-stopped \
-  hautoml-frontend
+docker compose up -d --build
 ```
 
 ### Stopping Containers
@@ -145,7 +140,7 @@ docker run -d \
 ```bash
 docker compose -f src/backend/deploy/ray.docker-compose.yml down
 docker compose -f src/backend/deploy/docker-compose.yml down
-docker rm -f hautoml_frontend
+docker compose -f src/frontend/docker-compose.yaml down
 ```
 
 ---

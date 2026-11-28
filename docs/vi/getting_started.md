@@ -125,21 +125,14 @@ Compose này tạo `headnode` (cổng GCS `7776`, Ray Client `7777`) và 2 `work
 
 ### Bước 5: Dựng container Frontend
 
-Frontend tại `src/frontend/` sử dụng Next.js standalone build (`node:22-alpine`):
+Frontend tại `src/frontend/` sử dụng Next.js standalone build (`node:22-alpine`) và kết nối vào mạng `hautoml_net` qua `src/frontend/docker-compose.yaml` (cổng mặc định `3000`, có thể đổi bằng `FRONTEND_PORT`):
 
 ```bash
 cd src/frontend
 cp apps/web/temp.env apps/web/.env
 # Cập nhật NEXT_PUBLIC_BASE_API=http://localhost:9999/api/v1 trong apps/web/.env
 
-docker build -t hautoml-frontend .
-docker run -d \
-  --name hautoml_frontend \
-  --network hautoml_net \
-  --env-file apps/web/.env \
-  -p 3000:3000 \
-  --restart unless-stopped \
-  hautoml-frontend
+docker compose up -d --build
 ```
 
 ### Dừng toàn bộ container
@@ -147,7 +140,7 @@ docker run -d \
 ```bash
 docker compose -f src/backend/deploy/ray.docker-compose.yml down
 docker compose -f src/backend/deploy/docker-compose.yml down
-docker rm -f hautoml_frontend
+docker compose -f src/frontend/docker-compose.yaml down
 ```
 
 ---

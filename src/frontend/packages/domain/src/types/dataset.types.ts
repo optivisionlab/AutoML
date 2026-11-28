@@ -54,7 +54,6 @@ export interface DatasetFeaturesResponseData {
 export interface DatasetDataPreviewResponseData {
   rows: number;
   data: Record<string, unknown>[];
-  records?: Record<string, unknown>[];
 }
 
 export interface ProblemMetricsData {
@@ -74,11 +73,7 @@ export interface DatasetTrainingConfig {
   target: string;
   list_feature: string[];
   metric_sort: string;
-<<<<<<< HEAD
-  search_algorithm?:
-=======
   search_algorithm:
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
     | "tpe_search"
     | "bayesian_search"
     | "grid_search"
@@ -146,27 +141,6 @@ export interface DatabaseConnection {
   extra_params?: Record<string, unknown>;
 }
 
-<<<<<<< HEAD
-export interface ConnectDBResponseData {
-  tables: string[];
-}
-
-export interface ConnectDBResponse extends BaseResponse<ConnectDBResponseData> {
-  tables?: string[];
-}
-
-export interface ImportDatabaseTablePayload {
-  db_type: string;
-  database: string;
-  table_name: string;
-  data_name: string;
-  host?: string;
-  port?: number | null;
-  user?: string;
-  password?: string;
-  schema_name?: string;
-  extra_params?: Record<string, unknown>;
-=======
 export type ConnectDBPayload = DatabaseConnection;
 
 export interface DatabaseConnectData {
@@ -201,18 +175,10 @@ export type TableInfoResponse = BaseResponse<TableInfoData>;
 export interface ImportDatabaseTablePayload extends DatabaseConnection {
   table_name: string;
   data_name: string;
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
   description?: string | null;
   public?: boolean;
 }
 
-<<<<<<< HEAD
-export interface ImportDatabaseTableResponse extends BaseResponse<Dataset> {
-  dataset_id?: string;
-}
-
-=======
 export type ImportDatabaseTableResponse = BaseResponse<Dataset> & {
   dataset_id?: string;
 };
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe

@@ -339,10 +339,6 @@ export default function TrainingWizard({
     return {};
   }, [featuresData, previewData?.data]);
 
-<<<<<<< HEAD
-  const listFeature = featuresData?.features ?? (featuresData as any) ?? {};
-=======
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
   const metrics = metricsData?.metrics ?? {};
   const featureNames = Object.keys(listFeature);
   const selectableFeatures = featureNames.filter((name) => name !== selectedTarget);

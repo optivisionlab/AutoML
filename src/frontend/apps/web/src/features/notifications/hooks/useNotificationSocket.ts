@@ -86,14 +86,10 @@ export function useNotificationSocket() {
   });
   const clientRef = useRef<MqttClient | null>(globalMqttClient);
 
-<<<<<<< HEAD
-  const userId = session?.user?.id || userMeResponse?.data?._id || userMeResponse?.data?.id;
-=======
   const userId =
     session?.user?.id ||
     userMeResponse?.data?._id ||
     (userMeResponse?.data as { id?: string } | undefined)?.id;
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
 
   useEffect(() => {
     if (!userId) {
@@ -221,63 +217,6 @@ export function useNotificationSocket() {
             status = s === "succeeded" || s === "success" || s === "completed" || s === "done" || s === "1" ? 1 : 0;
           }
 
-<<<<<<< HEAD
-        const message =
-          parsed.message ||
-          parsed.msg ||
-          parsed.title ||
-          (status === 1
-            ? "Mô hình đã được huấn luyện hoàn tất thành công!"
-            : "Tác vụ huấn luyện gặp lỗi hoặc sự cố.");
-
-        const jobId = parsed.job_id || parsed.jobId;
-
-        const metadata = parsed.metadata || {
-          best_model: parsed.best_model || parsed.bestModel || parsed.model_name,
-          best_score: parsed.best_score || parsed.bestScore || parsed.score,
-        };
-
-        const notificationId =
-          parsed.id ||
-          parsed._id ||
-          `mqtt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-
-        const createdAt = parsed.created_at || parsed.createdAt
-          ? typeof (parsed.created_at || parsed.createdAt) === "number"
-            ? parsed.created_at || parsed.createdAt
-            : Math.floor(Date.now() / 1000)
-          : Math.floor(Date.now() / 1000);
-
-        const notificationData: AutoNotification = {
-          id: String(notificationId),
-          user_id: String(userId),
-          job_id: jobId ? String(jobId) : undefined,
-          status,
-          message,
-          metadata,
-          is_read: Boolean(parsed.is_read),
-          created_at: createdAt,
-        };
-
-        // Chèn thông báo vào Redux store để cập nhật Bell UI ngay tức thì
-        dispatch(receiveRealtimeNotification(notificationData));
-
-        // Tự động invalidate tag RTK Query để cập nhật bảng Lịch sử (Job), Notification, Dataset và Inference ngay lập tức mà không cần F5
-        dispatch(baseApi.util.invalidateTags(["Job", "Notification", "Dataset", "Inference"]));
-
-        // Kiểm tra cấu hình cài đặt người dùng (Settings)
-        const appSettings = getStoredAppSettings();
-        if (appSettings.trainingNotifications !== false) {
-          const isSuccess = status === 1;
-          const bestModel = metadata?.best_model;
-          const bestScore = metadata?.best_score;
-
-          let extraDesc = "";
-          if (bestModel) {
-            extraDesc = ` • Mô hình: ${bestModel}`;
-            if (typeof bestScore === "number") {
-              extraDesc += ` (${(bestScore * 100).toFixed(1)}%)`;
-=======
           const message =
             parsed.message ||
             parsed.msg ||
@@ -334,7 +273,6 @@ export function useNotificationSocket() {
               if (typeof bestScore === "number") {
                 extraDesc += ` (${(bestScore * 100).toFixed(1)}%)`;
               }
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
             }
 
             toast({

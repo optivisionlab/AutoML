@@ -248,11 +248,7 @@ export default function ConnectDatabaseDialog({
 
       const res = await connectDatabase(payload).unwrap();
 
-<<<<<<< HEAD
-      const tableList = res.data?.tables || res.tables || [];
-=======
       const tableList = (res as any)?.data?.tables || (res as any)?.tables || [];
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       setTables(tableList);
       setTablePreview(null);
 

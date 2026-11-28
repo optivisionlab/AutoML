@@ -208,18 +208,6 @@ export const datasetApi = baseApi.injectEndpoints({
           params: { num_rows: numRows ?? 50 },
         };
       },
-      transformResponse: (response: any) => {
-        const payload = response?.data || response;
-        if (payload && typeof payload === "object") {
-          const list = payload.data || payload.records || [];
-          return {
-            ...payload,
-            data: list,
-            records: list,
-          };
-        }
-        return payload;
-      },
       providesTags: (_result, _error, arg) => {
         const datasetId = typeof arg === "string" ? arg : arg.datasetId;
         return [{ type: "Dataset", id: `data-${datasetId}` }];
@@ -231,13 +219,6 @@ export const datasetApi = baseApi.injectEndpoints({
       StartTrainingResponse,
       { id: string; config: DatasetTrainingConfig | any }
     >({
-<<<<<<< HEAD
-      query: ({ id, config }) => ({
-        url: `/api/v1/datasets/${id}/training`,
-        method: "POST",
-        data: config,
-      }),
-=======
       query: ({ id, config }) => {
         const rawConfig = (config as any)?.config ? (config as any).config : config;
         let listFeature = rawConfig.list_feature || rawConfig.features || [];
@@ -265,7 +246,6 @@ export const datasetApi = baseApi.injectEndpoints({
           data: body,
         };
       },
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       invalidatesTags: ["Job", "Inference"],
     }),
 

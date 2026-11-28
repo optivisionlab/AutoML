@@ -86,10 +86,7 @@ export const createAuthService = (client: AxiosInstance) => ({
   // 1.13 POST /api/v1/auth/google (OAuth2 Initiate)
   getGoogleLoginUrl: (baseUrl?: string): string => {
     const base = baseUrl || client.defaults.baseURL || "";
-    let cleanBase = base;
-    while (cleanBase.endsWith("/")) {
-      cleanBase = cleanBase.slice(0, -1);
-    }
+    const cleanBase = base.replace(/\/+$/, "");
     return cleanBase.endsWith("/api/v1")
       ? `${cleanBase}/auth/google`
       : `${cleanBase}/api/v1/auth/google`;

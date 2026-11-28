@@ -35,17 +35,12 @@ import {
 } from "@/shared/components/ui/alert-dialog";
 
 import PaginationCustom from "@/shared/components/common/Panigation";
-<<<<<<< HEAD
-import { useGetLegacyJobsByUserIdQuery } from "@/core/api/jobApi";
-import { useGetCurrentUserQuery } from "@/core/api/authApi";
-=======
 import { useGetLegacyJobsByUserIdQuery, useCancelJobMutation } from "@/core/api/jobApi";
 import {
   isJobActive,
   isJobCancelled,
   isJobCompleted,
 } from "@/features/training/utils/pipelineGraphBuilder";
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
 import { useActivateModelMutation } from "@/core/api/inferenceApi";
 import { getApiErrorMessage } from "@/core/api/baseApi";
 import { useToast } from "@/shared/hooks/use-toast";
@@ -82,20 +77,10 @@ const ImplementProject = () => {
 
   const { data: session } = useSession();
   const router = useRouter();
-<<<<<<< HEAD
-  const { data: userMeResponse } = useGetCurrentUserQuery(undefined, {
-    skip: !session?.user,
-  });
-  const userId = session?.user?.id || userMeResponse?.data?._id || userMeResponse?.data?.id;
-  const { data: jobs = [], isLoading } = useGetLegacyJobsByUserIdQuery(
-    userId ?? undefined,
-    { skip: !session?.user },
-=======
   const userId = session?.user?.id;
   const { data: jobs = [], isLoading, refetch } = useGetLegacyJobsByUserIdQuery(
     userId ?? "",
     { skip: !userId },
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
   );
   const [activateModel] = useActivateModelMutation();
   const [cancelJobMutation] = useCancelJobMutation();

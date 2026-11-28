@@ -14,18 +14,12 @@ interface MarkdownRendererProps {
 
 // Helper to generate slug for headings
 function slugify(text: string): string {
-  let slug = text
+  return text
     .toLowerCase()
     .trim()
     .replace(/[^\w\s-]/g, "")
-    .replace(/[\s_-]+/g, "-");
-  while (slug.startsWith("-")) {
-    slug = slug.slice(1);
-  }
-  while (slug.endsWith("-")) {
-    slug = slug.slice(0, -1);
-  }
-  return slug;
+    .replace(/[\s_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 // Component to render code blocks with copy functionality

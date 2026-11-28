@@ -23,14 +23,10 @@ import {
   TrainingJob,
   useGetLegacyJobsByUserIdQuery,
 } from "@/core/api/jobApi";
-<<<<<<< HEAD
-import { useGetCurrentUserQuery } from "@/core/api/authApi";
-=======
 import {
   isJobActive,
   isJobCompleted,
 } from "@/features/training/utils/pipelineGraphBuilder";
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
 import { cn } from "@/shared/lib/utils";
 import { useLocale, useTranslations } from "next-intl";
 
@@ -78,10 +74,7 @@ export default function DashboardPage() {
   const t = useTranslations("Dashboard");
   const common = useTranslations("Common");
   const { data: session, status } = useSession();
-  const { data: userMeResponse } = useGetCurrentUserQuery(undefined, {
-    skip: !session?.user,
-  });
-  const userId = session?.user?.id || userMeResponse?.data?._id || userMeResponse?.data?.id;
+  const userId = session?.user?.id;
   const isAdmin = session?.user?.role === "admin";
 
   const { data: publicDatasets = [], isLoading: isPublicLoading } =
@@ -97,8 +90,8 @@ export default function DashboardPage() {
       skip: !userId || !isAdmin,
     });
   const { data: jobs = [], isLoading: isJobsLoading } =
-    useGetLegacyJobsByUserIdQuery(userId ?? undefined, {
-      skip: !session?.user,
+    useGetLegacyJobsByUserIdQuery(userId ?? "", {
+      skip: !userId,
     });
 
   const ownedDatasets = isAdmin ? adminDatasets : personalDatasets;

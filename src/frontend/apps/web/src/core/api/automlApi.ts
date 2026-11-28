@@ -32,14 +32,6 @@ export const automlApi = baseApi.injectEndpoints({
           problem_type: problemType,
         },
       }),
-<<<<<<< HEAD
-      transformResponse: (response: any) => {
-        const raw = response?.data || response;
-        if (raw && typeof raw === "object" && "features" in raw) {
-          return raw as FeaturesResponse;
-        }
-        return { features: (raw as FeatureMap) || {} };
-=======
       transformResponse: (response: any): FeaturesResponse => {
         const raw = response?.data?.features ?? response?.data ?? response?.features ?? response;
         const featuresMap: Record<string, boolean> = {};
@@ -57,7 +49,6 @@ export const automlApi = baseApi.injectEndpoints({
         }
 
         return { features: featuresMap };
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       },
       providesTags: (_result, _error, { datasetId }) => [
         { type: "AutoML", id: `features-${datasetId}` },
@@ -72,19 +63,6 @@ export const automlApi = baseApi.injectEndpoints({
           num_rows: 50,
         },
       }),
-<<<<<<< HEAD
-      transformResponse: (response: any) => {
-        const payload = response?.data || response;
-        if (payload && typeof payload === "object") {
-          const list = payload.data || payload.records || [];
-          return {
-            ...payload,
-            data: list,
-            records: list,
-          };
-        }
-        return payload;
-=======
       transformResponse: (response: any): DataPreviewResponse => {
         const raw = response?.data || response;
         const rows =
@@ -99,7 +77,6 @@ export const automlApi = baseApi.injectEndpoints({
               ? raw
               : [];
         return { rows, data };
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       },
       providesTags: (_result, _error, datasetId) => [
         { type: "AutoML", id: `preview-${datasetId}` },
@@ -109,44 +86,12 @@ export const automlApi = baseApi.injectEndpoints({
     // 4.2 GET /api/v1/datasets/metrics (Problem Metrics)
     getMetrics: builder.query<MetricsResponse, string>({
       query: (problemType) => ({
-<<<<<<< HEAD
-        url: `/api/v1/datasets/metrics`,
-=======
         url: "/api/v1/datasets/metrics",
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
         params: {
           problem_type: problemType,
         },
       }),
       transformResponse: (res: any, _meta: any, problemType: string): MetricsResponse => {
-<<<<<<< HEAD
-        const list: string[] = res?.data?.metrics || [];
-        if (list.length > 0) {
-          const metricsMap: Record<string, string> = {};
-          list.forEach((m: string) => {
-            metricsMap[m] = m;
-          });
-          return { metrics: metricsMap };
-        }
-
-        // Fallback if API response is empty
-        const fallbackMap: Record<string, string> =
-          problemType === "classification"
-            ? {
-                accuracy: "accuracy",
-                f1: "f1",
-                precision: "precision",
-                recall: "recall",
-              }
-            : {
-                r2: "r2",
-                rmse: "rmse",
-                mae: "mae",
-                mse: "mse",
-                mape: "mape",
-              };
-        return { metrics: fallbackMap };
-=======
         const rawMetrics = res?.data?.metrics || res?.metrics;
         const metricsMap: Record<string, string> = {};
 
@@ -180,7 +125,6 @@ export const automlApi = baseApi.injectEndpoints({
         }
 
         return { metrics: metricsMap };
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
       },
       providesTags: (_result, _error, problemType) => [
         { type: "AutoML", id: `metrics-${problemType}` },
@@ -218,19 +162,7 @@ export const automlApi = baseApi.injectEndpoints({
         return {
           url: `/api/v1/datasets/${datasetId}/training`,
           method: "POST",
-<<<<<<< HEAD
-          data: {
-            choose: config.choose,
-            problem_type: config.problem_type || config.problemType,
-            target: config.target,
-            list_feature: config.list_feature || config.features,
-            metric_sort: config.metric_sort,
-            search_algorithm: config.search_algorithm || "tpe_search",
-            timeout: config.timeout,
-          },
-=======
           data: body,
->>>>>>> 74d7c7dad45c7c2b084c2a84f048936d3ec164fe
         };
       },
       transformResponse: (response: any) => {
