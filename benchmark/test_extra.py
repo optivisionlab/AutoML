@@ -832,3 +832,12 @@ def test_config_metrics_for_group_g(bench):
         chat.pop("task", None)
         row = analyze_run(folder, chat)
         assert row["config_field_accuracy"] is None and row["first_config_valid"] is None
+
+
+def test_report_baseline_hashes_cover_extra_datasets():
+    """Baseline engine của 6 dataset mới (vd v6-engine) phải nạp được vào báo cáo: hash split mở rộng có mặt."""
+    _require_extra()
+    from benchmark import report_sections
+    hashes = report_sections.current_data_hashes()
+    assert hashes is not None
+    assert {"adult_train.csv", "adult_test.csv", "wilt_test.csv"} <= set(hashes)

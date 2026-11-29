@@ -53,9 +53,15 @@ def current_data_hashes() -> dict | None:
     """Hash các file split hiện tại (manifest đã kiểm); None khi máy này không có dữ liệu."""
     from benchmark import protocol
     try:
-        return {**protocol.check_data()["sha256"], **protocol.check_ts_data()["sha256"]}
+        hashes = {**protocol.check_data()["sha256"], **protocol.check_ts_data()["sha256"]}
     except (ValueError, OSError, KeyError):
         return None
+    try:
+        # 6 dataset mở rộng (v6): baseline của chúng (vd engine-baseline) cũng phải khớp split hiện tại.
+        hashes.update(protocol.check_extra_data()["sha256"])
+    except (ValueError, OSError, KeyError):
+        pass  # máy không có dữ liệu mở rộng: chỉ baseline của dataset cũ được nạp
+    return hashes
 
 
 def load_baselines(ids: list[str] | None) -> list[dict]:
