@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 
 # Local modules
 from agent import ids, prompts, skills as skills_module, tools, tracing
+from agent import rows as rows_module
 from agent.agent_openai import (
     SUBAGENT_MAX_STEPS,
     TurnBudgetExceeded,
@@ -671,6 +672,12 @@ def normalize_requirements(raw: dict, datasets: list[dict] | None) -> tuple[dict
     for flag in ("deploy", "predict"):
         value = service.get(flag)
         service[flag] = value is True or str(value).strip().lower() == "true"
+    # train_now: người dùng nói rõ CHƯA / KHÔNG train ("chỉ tạo cấu hình, chưa train") thì false; yêu cầu chạy thì
+    # true; không nói thì None (không chặn gì). Benchmark v6-01 G05: "Chưa train" mà vẫn đề nghị huấn luyện.
+    value = service.get("train_now")
+    lowered = str(value).strip().lower()
+    service["train_now"] = True if value is True or lowered == "true" else (
+        False if value is False or lowered == "false" else None)
     # Người dùng đặt điều kiện mà hệ thống không kiểm được ("chỉ kích hoạt nếu RMSE <= 1" với
     # regression): ràng buộc đó đã bị bỏ ở trên, nên tự kích hoạt sẽ thành vô điều kiện. Không làm.
     if service["deploy"] and dropped_constraints:
@@ -727,6 +734,8 @@ class AgentTeam:
         self._confirm_lock = threading.Lock()
 
     def begin_turn(self) -> None:
+        # R dựng TRONG lượt này: chỉ khi đó "chưa train" của R mới là lời của tin nhắn hiện tại.
+        self._turn_requirements = False
         self._turn_delegations: list[tuple[str, str]] = []
         self._turn_auto_changes = []
         self._turn_unknown_creates = []
@@ -783,6 +792,7 @@ class AgentTeam:
             "watch_job": self.watch_job,
             "set_auto_activate": self.set_auto_activate,
             "activate_model": self.activate_model,
+            "predict": self.predict,
             "ask_sql_agent": self.ask_sql_agent,
             "preview_sql_query": self.preview_sql_query,
             "preview_mongo_query": self.preview_mongo_query,
@@ -1067,6 +1077,7 @@ class AgentTeam:
             tracing.end(observation, output={"raw": raw, "requirements": requirements, "missing": missing, "notes": notes})
 
         self.handoff.requirements = requirements
+        self._turn_requirements = True
         self._emit("agent_done", agent=PROMPT_AGENT, ok=True, missing=missing)
 
         return {
@@ -1605,6 +1616,16 @@ class AgentTeam:
         validate_config, chưa chạy, không có lệnh tạo trùng chưa rõ kết quả...) rồi tạo thẻ xác nhận; job chỉ
         được tạo khi người dùng bấm Xác nhận (confirm_action). Không nhận config tự điền.
         """
+        current = self.handoff.requirements or {}
+        if getattr(self, "_turn_requirements", False) and (current.get("service") or {}).get("train_now") is False:
+            return {
+                "ok": False,
+                "error": (
+                    "Người dùng nói rõ CHƯA muốn huấn luyện trong tin nhắn này (chỉ tạo / kiểm tra cấu hình). Không đề "
+                    "nghị train: báo cấu hình đã sẵn sàng và để người dùng tự yêu cầu chạy khi muốn."
+                ),
+                "user_declined_training": True,
+            }
         entry, problem, duplicates = self._runnable_config(api, config_id, executing=False)
         if problem:
             return problem
@@ -1638,6 +1659,27 @@ class AgentTeam:
             + (f" Lưu ý: cấu hình này GIỐNG HỆT job {', '.join(summary['duplicate_of'])} đã chạy - thẻ có ghi rõ."
                if summary.get("duplicate_of") else "")
         ))
+
+    def predict(self, api, job_id: str, rows: list) -> dict:
+        """
+        tools.predict, nhưng dòng nào LLM chép lại gần trùng một dòng JSON người dùng đã gửi thì dùng đúng giá trị
+        người dùng gửi (agent/rows.py; benchmark v6-01 G04: chép sai 2/500 giá trị). Sửa ngay trong list `rows` để
+        bản ghi lời gọi tool cho thấy đúng mẫu đã gửi đi; số giá trị đã sửa ghi vào kết quả.
+        """
+        corrected = 0
+        if isinstance(rows, list):
+            candidates = rows_module.user_rows(self.session.recent_user_messages(_RECENT_USER_MESSAGES))
+            fixed, corrected = rows_module.canonical_rows(rows, candidates)
+            if corrected:
+                for original, restored in zip(rows, fixed):
+                    if isinstance(original, dict) and original is not restored:
+                        original.clear()
+                        original.update(restored)
+        result = tools.predict(api, job_id=job_id, rows=rows)
+        if corrected:
+            result = {**result, "rows_restored_from_user_message": corrected, "note": (
+                f"Đã dùng đúng giá trị trong mẫu người dùng gửi ({corrected} giá trị trong bản chép bị lệch).")}
+        return result
 
     def _awaiting(self, action: PendingAction, note: str) -> dict:
         """Kết quả tool khi hành động đã thành thẻ chờ xác nhận (không có token)."""

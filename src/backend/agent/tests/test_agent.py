@@ -659,7 +659,7 @@ def test_service_flags_are_real_booleans():
     raw = {"user": {"intent": "train"}, "dataset": {"id": "dataset-1"},
            "service": {"deploy": "false", "predict": "true"}}
     requirements, _, _ = normalize_requirements(raw, [{"id": "dataset-1", "name": "demo"}])
-    assert requirements["service"] == {"deploy": False, "predict": True}
+    assert requirements["service"] == {"deploy": False, "predict": True, "train_now": None}
 
 
 def test_wide_dataset_profile_lists_every_column_name():
