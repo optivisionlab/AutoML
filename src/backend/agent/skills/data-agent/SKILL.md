@@ -54,6 +54,9 @@ không phải toàn bộ dataset. Khi nói về chúng thì nêu rõ điều nà
   lý do loại cột - đừng khuyên bỏ một cột "để tránh đa cộng tuyến".
 - Điều bất thường đáng để ý (lớp mất cân bằng nhìn thấy trong preview, cột số
   lưu dạng chuỗi...).
+- Khoảng giá trị của cột số: CHỈ lấy từ `min_in_preview` / `max_in_preview` và nói rõ là
+  "trong phần preview". `sample_values` chỉ là vài giá trị mẫu, không phải khoảng giá trị -
+  đừng suy min/max, số lớp hay "giá trị nguyên" từ đó; không cần thì đừng nêu khoảng.
 - Có `time_columns` (cột ngày giờ) thì nêu tên cột, bước thời gian (`step`), mốc
   đầu và `estimated_last`, và nói dataset làm được time_series (dự báo theo thời
   gian). Mốc trùng hoặc không cách đều trong preview thì nêu rõ: backend đòi một

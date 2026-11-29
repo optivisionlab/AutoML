@@ -15,6 +15,7 @@ Các hàm ở đây là Python thuần nên gọi trực tiếp được mà kh�
 
 # Standard libraries
 import json
+import math
 import logging
 import os
 import time
@@ -228,7 +229,15 @@ def _summarize_columns(names: list, by_type: dict, rows: list, problem_type: str
         distinct = {str(value) for value in present}
         target_for = [kind for kind in PROBLEM_TYPES if (by_type.get(kind) or {}).get(name)]
 
-        summary.append({
+        # Cột số: mẫu và khoảng giá trị theo GIÁ TRỊ SỐ. Trước đây mẫu sắp theo chuỗi ("10.0" < "9.0") nên LLM đọc
+        # 5 mẫu đầu như khoảng giá trị và báo sai (benchmark v6-01: A02 "Mg 0-2.4", F01 "Age 10-14").
+        numbers = [v for v in present if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        numeric = bool(present) and len(numbers) == len(present)
+        if numeric:
+            samples = sorted({v for v in numbers if not (isinstance(v, float) and math.isnan(v))})[:_SAMPLE_VALUES_PER_COLUMN]
+        else:
+            samples = [_trim_cell(v) for v in sorted(distinct)[:_SAMPLE_VALUES_PER_COLUMN]]
+        info = {
             "name": name,
             "can_be_target": (problem_type in target_for) if problem_type else bool(target_for),
             "target_for": target_for,
@@ -236,8 +245,12 @@ def _summarize_columns(names: list, by_type: dict, rows: list, problem_type: str
             "distinct_in_preview": len(distinct),
             "missing_in_preview": len(values) - len(present),
             # Ô văn bản dài (review 10 KB, dữ liệu nhập từ database) không được tràn context LLM.
-            "sample_values": [_trim_cell(v) for v in sorted(distinct)[:_SAMPLE_VALUES_PER_COLUMN]],
-        })
+            "sample_values": samples,
+        }
+        if numeric and samples:
+            info["min_in_preview"] = samples[0]
+            info["max_in_preview"] = max(v for v in numbers if not (isinstance(v, float) and math.isnan(v)))
+        summary.append(info)
 
     return summary
 
