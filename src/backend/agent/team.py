@@ -781,6 +781,10 @@ class AgentTeam:
     def tools_for(self, agent: str) -> tuple[list, dict]:
         """Schema + hàm của đúng các tool khai trong SKILL.md của agent."""
         names = skills_module.get_skill(agent).tools
+        if self._training_declined():
+            # Người dùng vừa nói rõ CHƯA train: không đưa tool đề nghị huấn luyện cho agent nào trong lượt này
+            # (benchmark v6-01 G05: chốt chặn trong start_training đã từ chối, nhưng LLM vẫn thử gọi).
+            names = [name for name in names if name != "start_training"]
         bound = {
             "ask_prompt_agent": self.ask_prompt_agent,
             "ask_data_agent": self.ask_data_agent,
@@ -1616,8 +1620,7 @@ class AgentTeam:
         validate_config, chưa chạy, không có lệnh tạo trùng chưa rõ kết quả...) rồi tạo thẻ xác nhận; job chỉ
         được tạo khi người dùng bấm Xác nhận (confirm_action). Không nhận config tự điền.
         """
-        current = self.handoff.requirements or {}
-        if getattr(self, "_turn_requirements", False) and (current.get("service") or {}).get("train_now") is False:
+        if self._training_declined():
             return {
                 "ok": False,
                 "error": (
@@ -1659,6 +1662,11 @@ class AgentTeam:
             + (f" Lưu ý: cấu hình này GIỐNG HỆT job {', '.join(summary['duplicate_of'])} đã chạy - thẻ có ghi rõ."
                if summary.get("duplicate_of") else "")
         ))
+
+    def _training_declined(self) -> bool:
+        """R dựng trong CHÍNH lượt này nói người dùng chưa muốn huấn luyện (service.train_now = false)."""
+        current = self.handoff.requirements or {}
+        return bool(getattr(self, "_turn_requirements", False)) and (current.get("service") or {}).get("train_now") is False
 
     def predict(self, api, job_id: str, rows: list) -> dict:
         """

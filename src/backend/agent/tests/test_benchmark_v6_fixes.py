@@ -156,3 +156,17 @@ def test_team_predict_sends_user_values_and_records_them(session, monkeypatch):
 def test_data_agent_reads_ranges_only_from_preview_min_max():
     text = _skill_text("data-agent")
     assert "min_in_preview" in text and "sample_values" in text
+
+
+def test_start_training_tool_hidden_when_user_said_not_yet(session):
+    from agent.prompts import OPERATION_AGENT
+    session.team.begin_turn()
+    assert "start_training" in session.team.tools_for(OPERATION_AGENT)[1]
+    session.team.handoff.requirements = {"service": {"train_now": False}}
+    session.team._turn_requirements = True
+    schemas, dispatch = session.team.tools_for(OPERATION_AGENT)
+    assert "start_training" not in dispatch
+    assert "start_training" not in {(schema.get("function") or schema).get("name") for schema in schemas}
+    assert "activate_model" in dispatch                      # các tool khác giữ nguyên
+    session.team.begin_turn()                                 # lượt sau: có lại
+    assert "start_training" in session.team.tools_for(OPERATION_AGENT)[1]
