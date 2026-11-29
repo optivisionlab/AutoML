@@ -38,7 +38,7 @@ cảnh, rồi trả về **DUY NHẤT một object JSON**, không kèm chữ nà
     "search_algorithm": "grid_search | random_search | bayesian_search | tpe_search | genetic_algorithm | null"
   },
   "knowledge": {"notes": ["tri thức miền người dùng cung cấp, vd 'cột X là mã khách hàng'"]},
-  "service": {"deploy": false, "predict": false},
+  "service": {"deploy": false, "predict": false, "train_now": null},
   "missing": ["câu hỏi cần hỏi lại người dùng"]
 }
 ```
@@ -67,6 +67,9 @@ cảnh, rồi trả về **DUY NHẤT một object JSON**, không kèm chữ nà
   TỰ kích hoạt model khi job xong, nên đừng suy đoán; câu phủ định ("đừng kích hoạt")
   là `false`. Code cũng kiểm lại lời người dùng trước khi tự kích hoạt.
   `service.predict = true` khi họ đưa mẫu cần dự đoán.
+- `service.train_now`: `false` khi tin nhắn mới nhất nói rõ CHƯA / KHÔNG chạy huấn luyện ("chưa train",
+  "chỉ tạo cấu hình", "kiểm tra cấu hình nhưng chưa chạy"); `true` khi họ yêu cầu chạy train ngay; còn lại `null`.
+  `false` thì hệ thống không đề nghị huấn luyện trong lượt này.
 
 ## `missing` - chỉ những gì CHẶN việc
 

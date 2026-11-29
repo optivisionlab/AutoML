@@ -6,6 +6,8 @@ Lỗi tìm thấy ở pilot benchmark hautoml-v6-pilot3 (2026-11-28), khoá hàn
   nhân: `looks_like_id` không nhận tên kiểu CamelCase (`StudentID`, `PlayerID`), nên config không có cảnh báo.
 - C03/C08 (góp ý phụ): agent hứa "lưu lại mẫu" - việc hệ thống không làm được.
 """
+import json
+
 import pytest
 
 from agent.tests.test_agent import session  # noqa: F401 - fixture dùng chung
@@ -66,3 +68,91 @@ def test_job_done_event_repeats_config_warnings(session):
     session._on_job_finished({**SUCCESS_JOB, "job_id": "job-other"})
     assert "StudentID" in session.pending_events[0] and "thổi phồng" in session.pending_events[0]
     assert "StudentID" not in session.pending_events[1]
+
+
+# ---------------------------------------------------------------- hautoml-v6-01 (official, 2026-11-29)
+# - G04_r01: Operation Agent chép lại dòng 500 cột của người dùng sai 2 giá trị (V361 470 -> 487, V362 524 -> 518).
+# - G05_r01 (+ ablation): người dùng dặn "Chưa train" mà vẫn đề nghị huấn luyện (thẻ xác nhận).
+# - A02_r03 (+ F01 low): sample_values sắp theo CHUỖI ("10.0" < "9.0"), LLM đọc 5 giá trị đầu như khoảng giá trị.
+
+from agent import rows as rows_module
+
+
+def test_user_rows_are_read_from_message_json():
+    text = 'Dự đoán mẫu sau: [{"A": 1.5, "B": "x"}, {"A": 2, "B": "y"}]. Không tạo job mới.'
+    assert rows_module.user_rows([text]) == [{"A": 1.5, "B": "x"}, {"A": 2, "B": "y"}]
+
+
+def test_miscopied_row_is_restored_from_user_message():
+    user = {f"V{i}": float(i * 3) for i in range(1, 501)}
+    sent = dict(user, V361=487.0, V362=518.0)
+    fixed, changed = rows_module.canonical_rows([sent], [user])
+    assert fixed == [user] and changed == 2
+
+
+def test_subset_of_columns_keeps_agent_columns_only():
+    user = {"PlayerID": 9001, "Gender": "Male", **{f"F{i}": i for i in range(11)}}
+    sent = {k: v for k, v in user.items() if k != "PlayerID"}           # bỏ PlayerID ...
+    sent["F7"] = 70                                                       # ... và chép sai một giá trị
+    fixed, changed = rows_module.canonical_rows([sent], [user])
+    assert fixed == [{k: v for k, v in user.items() if k != "PlayerID"}] and changed == 1
+
+
+@pytest.mark.parametrize("sent", [
+    {"A": 9, "B": 9, "C": 9, "D": 9},          # khác hẳn: dòng người dùng tự soạn mới, không phải bản chép
+    {"A": 1, "B": 2},                           # quá ít cột để chắc chắn
+])
+def test_rows_not_close_enough_are_left_alone(sent):
+    user = {"A": 1, "B": 2, "C": 3, "D": 4} if len(sent) == 4 else {"A": 1, "B": 3}
+    fixed, changed = rows_module.canonical_rows([sent], [user])
+    assert fixed == [sent] and changed == 0
+
+
+def test_ambiguous_match_is_left_alone():
+    a = {"A": 1, "B": 2, "C": 3, "D": 4, "E": 5}
+    b = {"A": 1, "B": 2, "C": 3, "D": 4, "E": 6}
+    sent = {"A": 1, "B": 2, "C": 3, "D": 4, "E": 7}
+    assert rows_module.canonical_rows([sent], [a, b]) == ([sent], 0)
+
+
+def test_numeric_preview_range_is_numeric_not_lexicographic():
+    rows = [{"Age": v, "Sex": s} for v, s in ((9.0, "M"), (10.0, "F"), (11.0, "M"), (14.0, "F"), (15.5, "M"))]
+    col, sex = tools._summarize_columns(["Age", "Sex"], {}, rows, None)
+    assert col["min_in_preview"] == 9.0 and col["max_in_preview"] == 15.5
+    assert col["sample_values"][0] == 9.0          # sắp theo giá trị số, không theo chuỗi
+    assert "min_in_preview" not in sex             # cột chữ không có khoảng số
+
+
+def test_prompt_agent_and_operation_respect_do_not_train(session):
+    from agent.team import normalize_requirements
+    raw = {"user": {"intent": "train"}, "dataset": {"id": "dataset-1"}, "service": {"train_now": "false"}}
+    requirements, _, _ = normalize_requirements(raw, [{"id": "dataset-1", "name": "d"}])
+    assert requirements["service"]["train_now"] is False
+    unknown, _, _ = normalize_requirements({"user": {"intent": "train"}, "service": {}}, [])
+    assert unknown["service"]["train_now"] is None
+
+
+def test_start_training_refused_when_user_said_not_yet(session):
+    session.team.begin_turn()
+    session.team.handoff.requirements = {"service": {"train_now": False}}
+    session.team._turn_requirements = True
+    result = session.team.start_training(session.api, config_id="cfg_000000")
+    assert result["ok"] is False and result["user_declined_training"]
+    session.team.begin_turn()            # lượt sau (người dùng có thể đã đổi ý): không chặn nữa
+    assert not session.team.start_training(session.api, config_id="cfg_000000").get("user_declined_training")
+
+
+def test_team_predict_sends_user_values_and_records_them(session, monkeypatch):
+    user = {f"V{i}": float(i) for i in range(1, 21)}
+    session.messages.append({"role": "user", "content": f"Gọi predict cho mẫu sau: {json.dumps([user])}."})
+    sent_rows = [dict(user, V7=70.0)]
+    seen = {}
+    monkeypatch.setattr(tools, "predict", lambda api, job_id, rows: seen.setdefault("rows", rows) and {"ok": True})
+    result = session.team.predict(session.api, job_id="job-1", rows=sent_rows)
+    assert seen["rows"] == [user] and sent_rows == [user]          # list gốc (bản ghi lời gọi tool) cũng đã sửa
+    assert result["rows_restored_from_user_message"] == 1
+
+
+def test_data_agent_reads_ranges_only_from_preview_min_max():
+    text = _skill_text("data-agent")
+    assert "min_in_preview" in text and "sample_values" in text
