@@ -31,6 +31,28 @@ theme:
 
 plugins:
   - search
+  - i18n:
+      docs_structure: folder
+      languages:
+        - locale: vi
+          default: true
+          name: Tiếng Việt
+          build: true
+        - locale: en
+          name: English
+          build: true
+          nav_translations:
+            Trang chủ: Home
+            Bắt đầu: Getting Started
+            Kiến trúc: Architecture
+            Phương pháp khoa học: Scientific Approach
+            Tổng quan: Overview
+            Tối ưu siêu tham số: Hyperparameter Optimization
+            Dự báo chuỗi thời gian: Time Series Forecasting
+            Tài liệu API: API Reference
+            Backend API: Backend API
+            Lịch sử phát hành: Releases
+            Ghi nhận & Giấy phép: Citation & License
 
 exclude_docs: |
   data_automl/

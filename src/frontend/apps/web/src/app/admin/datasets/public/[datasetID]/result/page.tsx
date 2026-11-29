@@ -65,7 +65,6 @@ const ResultPage = ({ params }: Props) => {
       const target = sessionStorage.getItem("target");
       const method = sessionStorage.getItem("method");
       const listFeatureString = sessionStorage.getItem("list_feature");
-      const problemType = sessionStorage.getItem("problem_type");
 
       if (!choose || !metric_sort || !target || !method || !listFeatureString) {
         setError("Không tìm thấy đủ cấu hình trong session.");
@@ -81,7 +80,6 @@ const ResultPage = ({ params }: Props) => {
         target,
         list_feature,
         method,
-        problemType,
       };
 
       setConfig(formattedConfig);
@@ -107,8 +105,6 @@ const ResultPage = ({ params }: Props) => {
           metric_sort: config.metric_sort,
           list_feature: config.list_feature,
           target: config.target,
-          problem_type: config.problemType || "classification",
-          search_algorithm: "tpe_search",
         },
       };
 

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 300" width="100%" height="auto" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="shadow2" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+
+  <rect width="1100" height="300" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="32" y="38" font-size="18.5" font-weight="700" fill="#0f172a">Luồng xử lý tác vụ huấn luyện AutoML</text>
+  <text x="32" y="58" font-size="12.5" fill="#64748b">Các giai đoạn được thực thi tuần tự và cập nhật tiến độ liên tục cho người dùng</text>
+
+  <!-- Row 1: Steps 1 to 4 -->
+  <rect x="32" y="86" width="230" height="72" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="147" y="116" font-size="14" font-weight="700" fill="#0369a1" text-anchor="middle">1. Đọc dữ liệu</text>
+  <text x="147" y="136" font-size="11.5" fill="#475569" text-anchor="middle">Nạp tập dữ liệu từ kho lưu trữ</text>
+
+  <path d="M 262 122 L 296 122" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arrow2)"/>
+
+  <rect x="300" y="86" width="230" height="72" rx="10" fill="#ffffff" stroke="#0d9488" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="415" y="116" font-size="14" font-weight="700" fill="#0f766e" text-anchor="middle">2. Tách tập kiểm tra</text>
+  <text x="415" y="136" font-size="11.5" fill="#475569" text-anchor="middle">Giữ lại tập Holdout nếu dữ liệu lớn</text>
+
+  <path d="M 530 122 L 564 122" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arrow2)"/>
+
+  <rect x="568" y="86" width="230" height="72" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="683" y="116" font-size="14" font-weight="700" fill="#1d4ed8" text-anchor="middle">3. Tiền xử lý dữ liệu</text>
+  <text x="683" y="136" font-size="11.5" fill="#475569" text-anchor="middle">Làm sạch, mã hóa và chuẩn hóa</text>
+
+  <path d="M 798 122 L 832 122" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arrow2)"/>
+
+  <rect x="836" y="86" width="232" height="72" rx="10" fill="#ffffff" stroke="#6366f1" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="952" y="116" font-size="14" font-weight="700" fill="#4338ca" text-anchor="middle">4. Chọn mô hình &amp; CV</text>
+  <text x="952" y="136" font-size="11.5" fill="#475569" text-anchor="middle">Thiết lập danh sách mô hình &amp; chỉ số</text>
+
+  <!-- Connector Row 1 -> Row 2 -->
+  <path d="M 952 158 L 952 178 L 194 178 L 194 194" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arrow2)"/>
+
+  <!-- Row 2: Steps 5 to 7 -->
+  <rect x="32" y="198" width="324" height="76" rx="10" fill="#faf5ff" stroke="#7c3aed" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="194" y="228" font-size="14" font-weight="700" fill="#5b21b6" text-anchor="middle">5. Huấn luyện &amp; Tối ưu siêu tham số</text>
+  <text x="194" y="250" font-size="11.5" fill="#475569" text-anchor="middle">Thực thi song song nhiều mô hình trên cụm Ray</text>
+
+  <path d="M 356 236 L 396 236" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arrow2)"/>
+
+  <rect x="400" y="198" width="316" height="76" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="558" y="228" font-size="14" font-weight="700" fill="#b45309" text-anchor="middle">6. Chọn mô hình tốt nhất</text>
+  <text x="558" y="250" font-size="11.5" fill="#475569" text-anchor="middle">So sánh và xếp hạng theo chỉ số mục tiêu</text>
+
+  <path d="M 716 236 L 756 236" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arrow2)"/>
+
+  <rect x="760" y="198" width="308" height="76" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="2" filter="url(#shadow2)"/>
+  <text x="914" y="228" font-size="14" font-weight="700" fill="#15803d" text-anchor="middle">7. Đóng gói &amp; Thông báo</text>
+  <text x="914" y="250" font-size="11.5" fill="#475569" text-anchor="middle">Lưu trữ mô hình và báo hoàn tất qua MQTT</text>
+</svg>

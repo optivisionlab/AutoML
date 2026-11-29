@@ -10,9 +10,8 @@ import {
   type UserDetailResponse,
   type UsersListResponse,
 } from "@automl/domain";
-import axios from "axios";
 import { appendUniversalFile } from "@automl/api";
-import { axiosClient, baseApi } from "./baseApi";
+import { baseApi } from "./baseApi";
 
 export type {
   BaseResponse,
@@ -88,28 +87,11 @@ export const userApi = baseApi.injectEndpoints({
     }),
 
     // 2.5 GET /api/v1/users/{id}/avatar
-    getUserAvatar: builder.query<string, string>({
-      async queryFn(id) {
-        if (!id) return { data: "" };
-        try {
-          const response = await axiosClient.get(`/api/v1/users/${id}/avatar`, {
-            responseType: "blob",
-          });
-          const blobUrl = URL.createObjectURL(response.data);
-          return { data: blobUrl };
-        } catch (error) {
-          if (axios.isAxiosError(error)) {
-            return {
-              error: {
-                status: error.response?.status,
-                data: error.response?.data ?? error.message,
-              },
-            };
-          }
-          return { error: { data: "Failed to fetch avatar" } };
-        }
-      },
-      providesTags: (_result, _error, id) => [{ type: "User", id: `${id}-avatar` }],
+    getUserAvatar: builder.query<Blob, string>({
+      query: (id) => ({
+        url: `/api/v1/users/${id}/avatar`,
+        responseType: "blob",
+      }),
     }),
 
     // 2.6 POST /api/v1/users/{id}/avatar
@@ -128,15 +110,11 @@ export const userApi = baseApi.injectEndpoints({
           data: formData,
         };
       },
-      invalidatesTags: (_result, _error, { id, username }) => {
-        const targetId = id || username;
-        return [
-          "User",
-          "Auth",
-          { type: "User", id: targetId },
-          { type: "User", id: `${targetId}-avatar` },
-        ];
-      },
+      invalidatesTags: (_result, _error, { id, username }) => [
+        "User",
+        "Auth",
+        { type: "User", id: id || username },
+      ],
     }),
 
     // 2.7 POST /api/v1/users/{id}/password
