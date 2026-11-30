@@ -227,6 +227,16 @@ def cmd_engine_baseline(args) -> None:
     print(f"Kết quả: {root}")
 
 
+def cmd_cita_cv(args) -> None:
+    from benchmark import cita_cv
+
+    if not args.report_only:
+        cfg = selected_config(args)
+        cita_cv.run(cfg, load_json(CASES_PATH), args.id, args.algorithms.split(","),
+                    args.datasets.split(",") if args.datasets else list(cita_cv.DATASETS), args.max_time)
+    print(cita_cv.report(args.id))
+
+
 def cmd_setup_account(args) -> None:
     import os
     from benchmark import setup_account
@@ -299,6 +309,15 @@ def main() -> None:
     engine.add_argument("--repeats", type=int, default=5)
     engine.add_argument("--experiment")
 
+    cita = sub.add_parser("cita-cv", help="Engine theo giao thức Bảng 2 của CITA: 5-fold CV, balanced accuracy, "
+                                          "Bayesian/GA (backend thật, không LLM; nên dùng tài khoản riêng)")
+    cita.add_argument("--id", required=True, help="Mã đợt, vd cita-01; chạy lại cùng --id để chạy tiếp")
+    cita.add_argument("--algorithms", default="bayesian_search,genetic_algorithm")
+    cita.add_argument("--datasets", help="vd adult,wilt; mặc định cả 6 dataset của Bảng 2")
+    cita.add_argument("--max-time", type=int, default=900)
+    cita.add_argument("--report-only", action="store_true", help="Chỉ in bảng từ kết quả đã có")
+    cita.add_argument("--experiment")
+
     setup = sub.add_parser("setup-account", help="Dựng tài khoản benchmark mới: upload 12 file train (không upload test), job fixture, kết nối DB")
     setup.add_argument("--pg-host", default="hautoml-test-postgres")
     setup.add_argument("--pg-port", type=int, default=5432)
@@ -311,7 +330,8 @@ def main() -> None:
     try:
         {"init": cmd_init, "prepare": cmd_prepare, "prepare-ts": cmd_prepare_ts, "prepare-extra": cmd_prepare_extra, "preflight": cmd_preflight, "lock": cmd_lock,
          "run": cmd_run, "score": cmd_score, "report": cmd_report, "baselines": cmd_baselines,
-         "engine-baseline": cmd_engine_baseline, "setup-account": cmd_setup_account}[args.command](args)
+         "engine-baseline": cmd_engine_baseline, "cita-cv": cmd_cita_cv,
+         "setup-account": cmd_setup_account}[args.command](args)
     except (ValueError, RuntimeError, OSError) as exc:
         raise SystemExit(str(exc))
 
