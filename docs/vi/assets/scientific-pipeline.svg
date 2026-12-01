@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 280" width="100%" height="auto" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arr-sci" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="sh-sci" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.07"/>
+    </filter>
+  </defs>
+
+  <rect width="1100" height="280" rx="16" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="32" y="36" font-size="18" font-weight="700" fill="#0f172a">Quy trình khoa học AutoML</text>
+  <text x="32" y="56" font-size="12.5" fill="#64748b">Từ dữ liệu thô đến mô hình tối ưu và suy luận</text>
+
+  <!-- Row 1: 1 -> 2 -> 3 -> 4 -->
+  <rect x="32" y="82" width="230" height="68" rx="10" fill="#ffffff" stroke="#0284c7" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="147" y="112" font-size="14" font-weight="700" fill="#0369a1" text-anchor="middle">1. Tập dữ liệu</text>
+  <text x="147" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Tải tệp hoặc nhập từ CSDL</text>
+
+  <path d="M 262 116 L 296 116" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="300" y="82" width="230" height="68" rx="10" fill="#ffffff" stroke="#2563eb" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="415" y="112" font-size="14" font-weight="700" fill="#1d4ed8" text-anchor="middle">2. Tiền xử lý</text>
+  <text x="415" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Làm sạch, mã hóa, chuẩn hóa</text>
+
+  <path d="M 530 116 L 564 116" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="568" y="82" width="230" height="68" rx="10" fill="#ffffff" stroke="#0d9488" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="683" y="112" font-size="14" font-weight="700" fill="#0f766e" text-anchor="middle">3. Kiểm định chéo</text>
+  <text x="683" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Chọn chiến lược CV tự động</text>
+
+  <path d="M 798 116 L 832 116" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="836" y="82" width="232" height="68" rx="10" fill="#faf5ff" stroke="#7c3aed" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="952" y="112" font-size="14" font-weight="700" fill="#5b21b6" text-anchor="middle">4. Tối ưu siêu tham số</text>
+  <text x="952" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Tìm kiếm song song nhiều mô hình</text>
+
+  <!-- Connector Row 1 -> Row 2 -->
+  <path d="M 952 150 L 952 169 L 147 169 L 147 184" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <!-- Row 2: 5 -> 6 -> 7 -> 8 -->
+  <rect x="32" y="188" width="230" height="68" rx="10" fill="#ffffff" stroke="#d97706" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="147" y="218" font-size="14" font-weight="700" fill="#b45309" text-anchor="middle">5. Đánh giá &amp; Xếp hạng</text>
+  <text x="147" y="238" font-size="11.5" fill="#475569" text-anchor="middle">So sánh theo đa chỉ số</text>
+
+  <path d="M 262 222 L 296 222" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="300" y="188" width="230" height="68" rx="10" fill="#ffffff" stroke="#e11d48" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="415" y="218" font-size="14" font-weight="700" fill="#9f1239" text-anchor="middle">6. Chọn mô hình tốt nhất</text>
+  <text x="415" y="238" font-size="11.5" fill="#475569" text-anchor="middle">Xác thực tổng quát hóa</text>
+
+  <path d="M 530 222 L 564 222" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="568" y="188" width="230" height="68" rx="10" fill="#ffffff" stroke="#6366f1" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="683" y="218" font-size="14" font-weight="700" fill="#4338ca" text-anchor="middle">7. Đóng gói mô hình</text>
+  <text x="683" y="238" font-size="11.5" fill="#475569" text-anchor="middle">Lưu trữ kèm tiền xử lý</text>
+
+  <path d="M 798 222 L 832 222" stroke="#475569" stroke-width="2" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="836" y="188" width="232" height="68" rx="10" fill="#f0fdf4" stroke="#16a34a" stroke-width="2" filter="url(#sh-sci)"/>
+  <text x="952" y="218" font-size="14" font-weight="700" fill="#15803d" text-anchor="middle">8. Suy luận &amp; Triển khai</text>
+  <text x="952" y="238" font-size="11.5" fill="#475569" text-anchor="middle">API dự đoán hoặc xuất mã</text>
+</svg>

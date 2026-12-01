@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 280" width="100%" height="auto" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arr-sci" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="sh-sci" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <rect width="1100" height="280" rx="14" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="32" y="36" font-size="18" font-weight="700" fill="#0f172a">AutoML Scientific Workflow</text>
+  <text x="32" y="56" font-size="12.5" fill="#64748b">From raw data to optimal model selection and inference</text>
+
+  <!-- Row 1: 1 -> 2 -> 3 -> 4 -->
+  <rect x="32" y="82" width="230" height="68" rx="10" fill="#ffffff" stroke="#38bdf8" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="147" y="112" font-size="14" font-weight="700" fill="#0369a1" text-anchor="middle">1. Dataset</text>
+  <text x="147" y="132" font-size="11.5" fill="#475569" text-anchor="middle">File upload or DB import</text>
+
+  <path d="M 262 116 L 296 116" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="300" y="82" width="230" height="68" rx="10" fill="#ffffff" stroke="#60a5fa" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="415" y="112" font-size="14" font-weight="700" fill="#1d4ed8" text-anchor="middle">2. Preprocessing</text>
+  <text x="415" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Impute, encode, and scale</text>
+
+  <path d="M 530 116 L 564 116" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="568" y="82" width="230" height="68" rx="10" fill="#ffffff" stroke="#2dd4bf" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="683" y="112" font-size="14" font-weight="700" fill="#0f766e" text-anchor="middle">3. Cross-Validation</text>
+  <text x="683" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Automatic 3-tier CV selection</text>
+
+  <path d="M 798 116 L 832 116" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="836" y="82" width="232" height="68" rx="10" fill="#faf5ff" stroke="#c084fc" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="952" y="112" font-size="14" font-weight="700" fill="#5b21b6" text-anchor="middle">4. HPO Tuning</text>
+  <text x="952" y="132" font-size="11.5" fill="#475569" text-anchor="middle">Parallel search across models</text>
+
+  <!-- Connector Row 1 -> Row 2 -->
+  <path d="M 952 150 L 952 169 L 147 169 L 147 184" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <!-- Row 2: 5 -> 6 -> 7 -> 8 -->
+  <rect x="32" y="188" width="230" height="68" rx="10" fill="#ffffff" stroke="#fbbf24" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="147" y="218" font-size="14" font-weight="700" fill="#b45309" text-anchor="middle">5. Evaluation &amp; Ranking</text>
+  <text x="147" y="238" font-size="11.5" fill="#475569" text-anchor="middle">Multi-metric comparison</text>
+
+  <path d="M 262 222 L 296 222" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="300" y="188" width="230" height="68" rx="10" fill="#ffffff" stroke="#fb7185" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="415" y="218" font-size="14" font-weight="700" fill="#9f1239" text-anchor="middle">6. Champion Selection</text>
+  <text x="415" y="238" font-size="11.5" fill="#475569" text-anchor="middle">Generalization validation</text>
+
+  <path d="M 530 222 L 564 222" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="568" y="188" width="230" height="68" rx="10" fill="#ffffff" stroke="#818cf8" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="683" y="218" font-size="14" font-weight="700" fill="#4338ca" text-anchor="middle">7. Model Packaging</text>
+  <text x="683" y="238" font-size="11.5" fill="#475569" text-anchor="middle">Bundled with preprocessor</text>
+
+  <path d="M 798 222 L 832 222" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr-sci)"/>
+
+  <rect x="836" y="188" width="232" height="68" rx="10" fill="#f0fdf4" stroke="#4ade80" stroke-width="1.3" filter="url(#sh-sci)"/>
+  <text x="952" y="218" font-size="14" font-weight="700" fill="#15803d" text-anchor="middle">8. Inference &amp; Export</text>
+  <text x="952" y="238" font-size="11.5" fill="#475569" text-anchor="middle">Prediction API or code export</text>
+</svg>
+

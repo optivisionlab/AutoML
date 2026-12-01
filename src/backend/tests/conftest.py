@@ -73,7 +73,7 @@ def mock_mqtt(monkeypatch):
 
 
 @pytest.fixture
-def mock_mapreduce(monkeypatch):
+def mock_ray_manager(monkeypatch):
     """
     Mock Ray Manager for cluster operations
     """
@@ -138,7 +138,7 @@ def mock_lifespan_services(monkeypatch):
 
 
 @pytest.fixture
-def test_client(mock_db, mock_minio, mock_kafka, mock_mqtt, mock_mapreduce, monkeypatch):
+def test_client(mock_db, mock_minio, mock_kafka, mock_mqtt, mock_ray_manager, monkeypatch):
     """
     FastAPI TestClient with mocked database and shared services state
     """

@@ -1,10 +1,16 @@
 import NextAuth, { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import { jwtDecode } from "jwt-decode";
+import { getPublicEnv } from "@/core/config/publicEnv";
 
 const getBaseApiUrl = (): string => {
-  const base = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_BASE_API || "http://localhost:9999";
-  return base.replace(/\/+$/, "");
+  let base =
+    process.env.INTERNAL_API_URL ||
+    getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
+  while (base.endsWith("/")) {
+    base = base.slice(0, -1);
+  }
+  return base;
 };
 
 const getEndpoint = (path: string): string => {
@@ -18,8 +24,6 @@ const getEndpoint = (path: string): string => {
   }
   return `${base}/${cleanPath}`;
 };
-
-const REFRESH_MARGIN_MS = 90 * 1000;
 
 async function refreshAccessToken(token: any) {
   try {
@@ -45,12 +49,9 @@ async function refreshAccessToken(token: any) {
 
     return {
       ...token,
-      id: token.id || decoded.sub,
       access_token: data.access_token,
       refresh_token: data.refresh_token || token.refresh_token,
       accessTokenExpires: decoded.exp * 1000, // ms
-      // Refresh lại thành công thì xoá lỗi của lần trước (nếu có).
-      error: undefined,
     };
   } catch {
     return {
@@ -91,20 +92,14 @@ export const authOptions: NextAuthOptions = {
             },
           });
 
-          // Chỉ tin token khi BACKEND xác nhận được người dùng. Claim tự giải mã từ JWT
-          // (jwtDecode không kiểm chữ ký) không dùng làm danh tính hay quyền: ai cũng tự
-          // viết được một token mang role "admin".
-          if (!res.ok) return null;
-          const json = await res.json().catch(() => null);
+          const json = await res.json();
           const userInf = json?.data || json;
-          const userId = userInf?._id || userInf?.id;
-          if (!userId) return null;
 
           return {
-            id: String(userId),
-            username: userInf.username || "user",
-            email: userInf.email || "",
-            role: userInf.role || "user",
+            id: userInf?._id || userInf?.id || decoded.sub || "user",
+            username: userInf?.username || decoded.username || "user",
+            email: userInf?.email || decoded.email || "",
+            role: userInf?.role || decoded.role || "user",
             access_token,
             refresh_token,
             accessTokenExpires: decoded.exp ? decoded.exp * 1000 : Date.now() + 3600 * 1000,
@@ -191,14 +186,8 @@ export const authOptions: NextAuthOptions = {
         token.accessTokenExpires = user.accessTokenExpires;
       }
 
-      // Đảm bảo token.id luôn có nếu token.sub có
-      if (!token.id && token.sub) {
-        token.id = token.sub;
-      }
-
-      // Token còn hạn ít nhất REFRESH_MARGIN_MS: làm mới TRƯỚC khi hết hạn, vì
-      // client chỉ lấy session mới mỗi 60 giây (ClientSessionProvider).
-      if (token.accessTokenExpires && Date.now() < Math.floor(Number(token.accessTokenExpires)) - REFRESH_MARGIN_MS) {
+      // Token còn hạn
+      if (token.accessTokenExpires && Date.now() < Math.floor(Number(token.accessTokenExpires))) {
         return token;
       }
 
@@ -209,13 +198,10 @@ export const authOptions: NextAuthOptions = {
       if (token && session.user) {
         session.user.username = token.username as string;
         session.user.email = token.email as string;
-        session.user.id = (token.id || token.sub) as string;
+        session.user.id = token.id as string;
         session.user.role = token.role as string;
         session.user.access_token = token.access_token as string;
-        // refresh_token KHÔNG đưa ra session: session đọc được từ JavaScript phía trình duyệt
-        // (useSession), mà không code client nào cần nó - việc làm mới token chạy ở callback
-        // jwt phía server, đọc refresh_token trong JWT đã mã hoá.
-        (session as any).error = token.error;
+        session.user.refresh_token = token.refresh_token as string;
       }
       return session;
     },

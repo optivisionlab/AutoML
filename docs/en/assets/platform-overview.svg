@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 434" width="100%" height="auto" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <rect width="920" height="434" rx="14" fill="#ffffff"/>
+
+  <!-- ==================== SLAB 3 (BOTTOM): INFRASTRUCTURE ==================== -->
+  <polygon points="48,268 248,168 428,258 228,358" fill="#94a3b8"/>
+  <polygon points="48,268 228,358 228,414 48,324" fill="#334155"/>
+  <polygon points="228,358 428,258 428,314 228,414" fill="#475569"/>
+  <text x="0" y="0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle" transform="matrix(0.8944, -0.4472, 0, 1, 328, 343)">Infrastructure</text>
+
+  <!-- ==================== SLAB 2 (MIDDLE): HAUTOML CORE ==================== -->
+  <polygon points="48,194 248,94 428,184 228,284" fill="#a5b4fc"/>
+  <polygon points="48,194 228,284 228,340 48,250" fill="#4338ca"/>
+  <polygon points="228,284 428,184 428,240 228,340" fill="#6366f1"/>
+  <text x="0" y="0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle" transform="matrix(0.8944, -0.4472, 0, 1, 328, 269)">HAutoML Core</text>
+
+  <!-- ==================== SLAB 1 (TOP): HAUTOML CLIENT ==================== -->
+  <polygon points="48,120 248,20 428,110 228,210" fill="#a5f3fc"/>
+  <polygon points="48,120 228,210 228,266 48,176" fill="#0891b2"/>
+  <polygon points="228,210 428,110 428,166 228,266" fill="#22d3ee"/>
+  <text x="0" y="0" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle" transform="matrix(0.8944, -0.4472, 0, 1, 328, 195)">HAutoML Client</text>
+
+  <!-- ==================== CALLOUTS ==================== -->
+  <line x1="452" y1="138" x2="514" y2="138" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="532" y="133" font-size="16" font-weight="700" fill="#0f172a">Presentation &amp; Interaction Layer</text>
+  <text x="532" y="155" font-size="14" fill="#475569">Web application and standalone Demo Toolkit</text>
+
+  <line x1="452" y1="212" x2="514" y2="212" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="532" y="207" font-size="16" font-weight="700" fill="#0f172a">Processing &amp; Distributed Compute</text>
+  <text x="532" y="229" font-size="14" fill="#475569">REST API, asynchronous job queue, and distributed execution</text>
+
+  <line x1="452" y1="286" x2="514" y2="286" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="532" y="281" font-size="16" font-weight="700" fill="#0f172a">Data &amp; Infrastructure Layer</text>
+  <text x="532" y="303" font-size="14" fill="#475569">Databases, private object storage, external connectors, and MQTT</text>
+</svg>

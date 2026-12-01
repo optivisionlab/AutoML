@@ -2,7 +2,6 @@
 
 import React, { useState } from "react";
 import { useParams } from "next/navigation";
-import { useSession } from "next-auth/react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/shared/components/ui/card";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -35,6 +34,7 @@ import {
   usePredictRealtimeMutation,
 } from "@/core/api/inferenceApi";
 import { getApiErrorMessage } from "@/core/api/baseApi";
+import { getPublicEnv } from "@/core/config/publicEnv";
 import { downloadApiFile } from "@automl/api";
 import BackButton from "@/shared/components/common/BackButton";
 import AppLoading from "@/shared/components/common/AppLoading";
@@ -45,7 +45,6 @@ type TabKey = "snippets" | "realtime" | "batch" | "export";
 
 export default function ModelServingWorkbenchPage() {
   const params = useParams();
-  const { data: session } = useSession();
   const rawId = params?.jobID;
   const jobId = Array.isArray(rawId) ? rawId[0] : rawId || "";
 
@@ -236,8 +235,11 @@ export default function ModelServingWorkbenchPage() {
       const formData = new FormData();
       formData.append("file", batchFile);
 
-      const base = process.env.NEXT_PUBLIC_BASE_API || "http://localhost:9999";
-      const cleanBase = base.replace(/\/+$/, "");
+      const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
+      let cleanBase = base;
+      while (cleanBase.endsWith("/")) {
+        cleanBase = cleanBase.slice(0, -1);
+      }
       const predictUrl = cleanBase.endsWith("/api/v1")
         ? `${cleanBase}/inference/models/${jobId}/predict/file`
         : `${cleanBase}/api/v1/inference/models/${jobId}/predict/file`;
@@ -247,7 +249,6 @@ export default function ModelServingWorkbenchPage() {
         defaultFileName: `predicted_${batchFile.name}`,
         method: "POST",
         dataPayload: formData,
-        token: (session?.user as any)?.access_token,
       });
 
       toast({
@@ -272,8 +273,11 @@ export default function ModelServingWorkbenchPage() {
     setDownloadingArtifact(type);
 
     try {
-      const base = process.env.NEXT_PUBLIC_BASE_API || "http://localhost:9999";
-      const cleanBase = base.replace(/\/+$/, "");
+      const base = getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999");
+      let cleanBase = base;
+      while (cleanBase.endsWith("/")) {
+        cleanBase = cleanBase.slice(0, -1);
+      }
       const prefix = cleanBase.endsWith("/api/v1") ? cleanBase : `${cleanBase}/api/v1`;
 
       let endpoint = "";
@@ -294,7 +298,6 @@ export default function ModelServingWorkbenchPage() {
         url: endpoint,
         defaultFileName: defaultName,
         method: "GET",
-        token: (session?.user as any)?.access_token,
       });
 
       toast({
