@@ -309,7 +309,7 @@ export interface JobView {
   leaderboard?: LeaderboardRow[];
   modelsScored?: number;
   verification?: Verification;
-  /** Nguồn điểm (audit AG-02): "holdout" tập kiểm tra riêng, "cv" cross-validation lạc quan, null không rõ. */
+  /** Nguồn điểm: "holdout" tập kiểm tra riêng, "cv" cross-validation lạc quan, null không rõ. */
   scoreSource?: "holdout" | "cv" | null;
   error?: string;
   warning?: string;

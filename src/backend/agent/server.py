@@ -65,7 +65,7 @@ load_dotenv()
 # Phiên không dùng tới quá lâu thì dọn, tránh giữ token trong RAM vô hạn.
 SESSION_TTL_SECONDS = 60 * 60
 MAX_SESSIONS = 200
-# Hạn mức theo NGƯỜI DÙNG (review 2026-11-08): không có thì một tài khoản gửi hàng trăm request không
+# Hạn mức theo NGƯỜI DÙNG: không có thì một tài khoản gửi hàng trăm request không
 # kèm session_id là chiếm hết pool lượt chat, tiêu key LLM của hệ thống và đẩy phiên của người khác ra.
 MAX_SESSIONS_PER_OWNER = 8
 MAX_BUSY_TURNS_PER_OWNER = 2
@@ -271,7 +271,7 @@ def _sweep() -> None:
 
 def _token_exp(token: str | None) -> float | None:
     """
-    `exp` trong phần payload của JWT, KHÔNG kiểm chữ ký - chỉ để so token nào mới hơn (audit AG-15). Danh tính vẫn
+    `exp` trong phần payload của JWT, KHÔNG kiểm chữ ký - chỉ để so token nào mới hơn. Danh tính vẫn
     do backend xác nhận qua /me; token không phải JWT / không đọc được thì None.
     """
     try:
@@ -286,7 +286,7 @@ def _token_exp(token: str | None) -> float | None:
 def _adopt_token(api, access_token: str | None) -> None:
     """
     Gán token (đã được backend xác minh là của đúng chủ phiên) cho client của phiên - trừ khi nó CŨ hơn token đang
-    giữ (audit AG-15): tab cũ còn mở gửi token sắp hết hạn không được hạ cấp token mà watcher đang dùng.
+    giữ: tab cũ còn mở gửi token sắp hết hạn không được hạ cấp token mà watcher đang dùng.
     """
     if not access_token:
         return
@@ -569,7 +569,7 @@ async def health() -> dict:
     try:
         config = providers.resolve()
     except (RuntimeError, ValueError) as error:
-        # /health không cần đăng nhập (audit AG-18): chi tiết (tên biến môi trường thiếu...) chỉ vào log server.
+        # /health không cần đăng nhập: chi tiết (tên biến môi trường thiếu...) chỉ vào log server.
         logging.getLogger("agent.server").warning("Cấu hình LLM lỗi: %s", error)
         result.update(status="degraded", configuration_error="Agent chưa cấu hình được LLM - xem log của agent server.")
     else:
@@ -1050,7 +1050,7 @@ async def auto_activate(request: AutoActivateRequest) -> dict:
 @app.post("/agent/cancel")
 async def cancel_turn(request: CancelRequest) -> dict:
     """
-    Nút Dừng (audit AG-03): lượt đang chạy (hoặc đang xếp hàng) của phiên dừng ở ranh giới bước kế tiếp - trước
+    Nút Dừng: lượt đang chạy (hoặc đang xếp hàng) của phiên dừng ở ranh giới bước kế tiếp - trước
     lời gọi LLM tiếp theo của bất kỳ agent nào. Lời gọi LLM / tool ĐANG chạy không bị cắt ngang (tối đa
     AGENT_LLM_TIMEOUT); lượt kết thúc bằng turn_done như thường, kèm câu "Đã dừng theo yêu cầu".
     """
@@ -1071,7 +1071,7 @@ _ACTION_ERROR_STATUS = {"not_found": 404, "bad_token": 403, "expired": 409, "res
 @app.post("/agent/confirm")
 async def confirm_action(request: ConfirmRequest) -> dict:
     """
-    Người dùng bấm Xác nhận / Từ chối trên thẻ hành động (audit AG-01) - đường DUY NHẤT để huấn luyện, bật / tắt
+    Người dùng bấm Xác nhận / Từ chối trên thẻ hành động - đường DUY NHẤT để huấn luyện, bật / tắt
     model, bật tự kích hoạt. Kiểm chủ phiên (token người dùng qua backend), mã một lần của thẻ, hạn và trạng thái;
     team kiểm lại điều kiện của hành động rồi mới thực thi.
 

@@ -60,7 +60,7 @@ class TurnBudgetExceeded(RuntimeError):
 
 
 class LLMOutputError(RuntimeError):
-    """Provider trả phản hồi không dùng được (vd `choices` rỗng khi bộ lọc nội dung chặn) - audit AG-10."""
+    """Provider trả phản hồi không dùng được (vd `choices` rỗng khi bộ lọc nội dung chặn)."""
 
 
 def first_message(response):
@@ -74,11 +74,11 @@ def first_message(response):
 
 
 class TurnDeadlineExceeded(TurnBudgetExceeded):
-    """Lượt chat chạy quá AGENT_TURN_DEADLINE_SECONDS (audit AG-03) - dừng như vượt trần token."""
+    """Lượt chat chạy quá AGENT_TURN_DEADLINE_SECONDS - dừng như vượt trần token."""
 
 
 class TurnCancelled(TurnBudgetExceeded):
-    """Người dùng bấm Dừng (POST /agent/cancel) - dừng ở ranh giới bước kế tiếp (audit AG-03)."""
+    """Người dùng bấm Dừng (POST /agent/cancel) - dừng ở ranh giới bước kế tiếp."""
 
 
 def describe_error(error: Exception) -> str:
@@ -114,12 +114,12 @@ def log_exception(logger: logging.Logger, message: str, *args) -> None:
     logger.error("%s\n%s", message % args if args else message, redact_secrets(traceback.format_exc()).rstrip())
 
 
-# Thử lại lỗi LLM tạm thời (audit AG-03). SDK được dựng với max_retries=0 (providers.build_client) và vòng thử lại
+# Thử lại lỗi LLM tạm thời. SDK được dựng với max_retries=0 (providers.build_client) và vòng thử lại
 # nằm ở đây: SDK dùng CÙNG một timeout cho mọi lần thử và không có trần tổng thời gian, nên provider treo giữ lượt
 # chat tới (max_retries + 1) × timeout (~30 phút). Ở đây mỗi lần thử bị kẹp theo thời gian còn lại của lượt.
 DEFAULT_LLM_MAX_RETRIES = 5
 # 520-524: lỗi cổng Cloudflare đứng trước nhiều provider (vd FPT AI Factory trả 524 khi origin quá ~100 s) - lỗi
-# tạm thời giống 502/504 (benchmark v5-01, ca B05_r05).
+# tạm thời giống 502/504.
 _RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524}
 _TRANSIENT_ERRORS = ("APIConnectionError", "APITimeoutError")
 _BACKOFF_BASE = 0.5
@@ -131,7 +131,7 @@ _MIN_ATTEMPT_SECONDS = 5.0
 
 def llm_temperature() -> float | None:
     """
-    AGENT_TEMPERATURE trong .env (audit AG-19): đặt thì mọi lời gọi LLM gửi kèm temperature (0..2) để kết quả ổn
+    AGENT_TEMPERATURE trong .env: đặt thì mọi lời gọi LLM gửi kèm temperature (0..2) để kết quả ổn
     định, so sánh được giữa các lần chạy; không đặt thì giữ mặc định của provider (vài model reasoning từ chối
     tham số này).
     """
@@ -677,7 +677,7 @@ _JSON_TYPES = {"object": dict, "array": list, "boolean": bool}
 
 def _normalize_arguments(name: str, parameters: dict | None, arguments: dict) -> tuple[dict, str | None]:
     """
-    Soát tham số tool theo JSON Schema đã khai (audit AG-10) - bản nhẹ, không thêm thư viện.
+    Soát tham số tool theo JSON Schema đã khai - bản nhẹ, không thêm thư viện.
 
     Khoan dung với cách LLM hay viết mà tool tự hiểu được (số gửi dạng chuỗi, cờ "true"): để tool tự ép kiểu như
     cũ. Chỉ sửa / chặn chỗ tool KHÔNG xử lý được: số đứng chỗ chuỗi (job_id 123, list_feature [1, 2]) thì đổi
@@ -724,7 +724,7 @@ def _call_tool(api: HAutoMLClient, dispatch: dict, name: str, arguments: dict, p
     arguments, problem = _normalize_arguments(name, parameters, arguments)
     if problem:
         return {"ok": False, "error": problem}
-    # Chỉ lỗi KHỚP THAM SỐ mới là "tham số không hợp lệ"; TypeError bên trong tool là lỗi nội bộ (audit AG-10).
+    # Chỉ lỗi KHỚP THAM SỐ mới là "tham số không hợp lệ"; TypeError bên trong tool là lỗi nội bộ.
     try:
         inspect.signature(handler).bind(api, **arguments)
     except TypeError as error:
@@ -934,7 +934,7 @@ def run_tool_loop(
             completion_tokens=spent.completion_tokens or 0,
             total_tokens=spent.total_tokens or 0,
             cached_tokens=cached_prompt_tokens(spent),
-            # Phiên bản model provider THẬT SỰ dùng (audit AG-19) - tên cấu hình có thể trỏ tới bản mới hơn.
+            # Phiên bản model provider THẬT SỰ dùng - tên cấu hình có thể trỏ tới bản mới hơn.
             model=getattr(response, "model", None) if isinstance(getattr(response, "model", None), str) else None,
         )
 

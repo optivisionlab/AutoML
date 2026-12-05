@@ -1,10 +1,9 @@
 """
 Dữ liệu và đồ giả dùng chung cho test nguồn dữ liệu ngoài (SQL agent / kết nối đã lưu).
 
-Dữ liệu THẬT: bộ Glass Identification (UCI, 214 dòng), bản sao byte-đúng của
-docs/data_automl/user/glass.csv (sha256 2149f02a...70680c7) đặt trong tests/fixtures/ để test chạy
-được cả khi build Docker (build context chỉ có src/backend). Nạp vào SQLite / DuckDB / MongoDB giả -
-không sinh số liệu.
+Dữ liệu THẬT: bộ Glass Identification (UCI, 214 dòng) có sẵn trong repo ở
+docs/data_automl/user/glass.csv. Nạp vào SQLite / DuckDB / MongoDB giả - không sinh số liệu.
+Khi build Docker (build context chỉ có src/backend, không có docs/) các test cần bộ này tự bỏ qua.
 """
 # Standard Libraries
 import sqlite3
@@ -12,13 +11,21 @@ from pathlib import Path
 
 # Third-party Libraries
 import pandas as pd
+import pytest
 from bson import ObjectId
 
 
-GLASS_CSV = Path(__file__).resolve().parent / "fixtures" / "glass.csv"
+_GLASS_IN_REPO = Path("docs") / "data_automl" / "user" / "glass.csv"
+# Dò ngược lên gốc repo (trong Docker file nằm ở /app/tests nên không dùng parents[3] cố định được).
+GLASS_CSV = next(
+    (parent / _GLASS_IN_REPO for parent in Path(__file__).resolve().parents if (parent / _GLASS_IN_REPO).is_file()),
+    Path(__file__).resolve().parents[-1] / _GLASS_IN_REPO,
+)
 
 
 def glass_frame() -> pd.DataFrame:
+    if not GLASS_CSV.is_file():
+        pytest.skip(f"Không có bộ Glass ở {GLASS_CSV} (chỉ có khi chạy test trong repo đầy đủ).")
     return pd.read_csv(GLASS_CSV)
 
 

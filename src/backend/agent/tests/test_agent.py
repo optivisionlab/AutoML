@@ -71,7 +71,7 @@ def no_tracing(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fast_llm_retries(monkeypatch):
-    # Vòng thử lại lỗi LLM tạm thời (audit AG-03) chờ luỹ thừa thật: test không chờ.
+    # Vòng thử lại lỗi LLM tạm thời chờ luỹ thừa thật: test không chờ.
     monkeypatch.setattr(agent_openai, "_BACKOFF_BASE", 0.0)
 
 
@@ -79,14 +79,14 @@ def fast_llm_retries(monkeypatch):
 def session():
     session = ChatSession(api=Backend(), auto_login=False, verbose=False)
     session._config = SimpleNamespace(model="test-model", name="test")
-    # start_training đòi người dùng có nói tới việc huấn luyện (chốt chống prompt injection, review 2026-11-08).
+    # start_training đòi người dùng có nói tới việc huấn luyện (chốt chống prompt injection).
     session.messages.append({"role": "user", "content": "Huấn luyện mô hình giúp tôi."})
     yield session
     session.close()
 
 
 def confirm(session, proposed, auto_activate=None):
-    """Người dùng bấm Xác nhận trên thẻ mà tool vừa đề nghị (audit AG-01). Tool bị từ chối thì trả nguyên lỗi."""
+    """Người dùng bấm Xác nhận trên thẻ mà tool vừa đề nghị. Tool bị từ chối thì trả nguyên lỗi."""
     if not proposed.get("awaiting_confirmation"):
         return proposed
     action = session.team.actions.get(proposed["action_id"])
@@ -480,7 +480,7 @@ def test_operation_agent_knows_which_jobs_this_session_created(session, monkeypa
 
     none_yet = "Chưa có - phiên chat này chưa tạo job nào."
     session.team.ask_operation_agent(session.api, "Kiểm tra job vừa tạo")
-    # Ngữ cảnh nằm ở tin user đầu tiên, KHÔNG ở system prompt (dữ liệu không tin cậy - review 2026-11-08).
+    # Ngữ cảnh nằm ở tin user đầu tiên, KHÔNG ở system prompt (dữ liệu không tin cậy).
     assert none_yet in create.call_args.kwargs["messages"][1]["content"]
     assert none_yet not in create.call_args.kwargs["messages"][0]["content"]
 
@@ -530,7 +530,7 @@ def test_health_survives_invalid_llm_configuration(monkeypatch, error):
     assert result.status_code == 200
     assert result.json()["status"] == "degraded"
     assert result.json()["llm_ready"] is False
-    # Audit AG-18: /health không cần đăng nhập - chỉ báo chung, chi tiết vào log server.
+    # /health không cần đăng nhập - chỉ báo chung, chi tiết vào log server.
     assert result.json()["configuration_error"] and str(error) not in result.json()["configuration_error"]
 
 
@@ -556,7 +556,7 @@ def test_refreshed_token_reaches_session_mid_turn(session, monkeypatch):
     assert session.api.access_token == "new"
 
 
-# --------------------------------------------------------------- review 2026-11-05
+# --------------------------------------------------------------- job, watcher, lịch sử hội thoại, luồng sự kiện
 
 class ManyJobsBackend(Backend):
     """30 job của user-1, create_at tăng dần, xen kẽ hai dataset và hai trạng thái."""
@@ -810,7 +810,7 @@ def test_slow_turn_keeps_chat_stream_alive(session, monkeypatch):
     assert _sse_events(result.text)[-1][0] == "reply"
 
 
-# ------------------------------------------------------- Codex review 2026-11-05
+# ------------------------------------------------------- hàng đợi lượt, điều kiện tự kích hoạt, che bí mật
 
 def test_queued_turn_holds_the_session_so_second_message_and_reset_get_409(session, monkeypatch):
     import threading
@@ -964,7 +964,7 @@ def test_no_auto_activation_when_constraints_could_not_be_checked(monkeypatch):
     assert events[-1]["type"] == "job_done"
 
 
-# ------------------------------------------------- Claude review 2026-11-06
+# ------------------------------------------------- sự kiện job / lượt mang đủ thông tin
 
 def test_job_events_carry_dataset_and_problem_type():
     from agent.watcher import JobWatcher, summarize_job
@@ -1001,7 +1001,7 @@ def test_backend_outage_is_not_reported_as_expired_login(monkeypatch, status, ex
     assert result.status_code == expected
 
 
-# ------------------------------------------------- Claude verify 2026-11-06 (vòng 2)
+# ------------------------------------------------- lượt lỗi, theo dõi job đã xong, đề nghị deploy
 
 def test_failed_turn_emits_turn_failed(session):
     def create(**_):
@@ -1051,7 +1051,7 @@ def test_unreadable_job_result_is_reported_as_such(session):
     assert "Không kiểm định được" in session.pending_events[1]
 
 
-# ------------------------------------------------- Claude verify 2026-11-06 (vòng 3)
+# ------------------------------------------------- turn id trong sự kiện, lượt hỏng lúc chuẩn bị
 
 def test_turn_events_carry_the_client_turn_id(session):
     session.llm = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(return_value=response("Chào")))))
@@ -1106,7 +1106,7 @@ def test_chat_stream_passes_turn_id(session, monkeypatch):
     assert done and done[0]["turn_id"] == "t-9" and done[0]["reply"] == "Xong"
 
 
-# ------------------------------------------------- Claude verify 2026-11-06 (vòng 4)
+# ------------------------------------------------- đồng ý từ vài lượt trước, rút lại sau khi nộp config
 
 def test_consent_given_a_few_turns_earlier_still_counts(session):
     for text in ["train Iris xong kích hoạt luôn", "cột nào nên chọn?", "Species", "ok chạy đi"]:
@@ -1136,7 +1136,7 @@ def test_retraction_after_submit_is_honoured_at_start(session, monkeypatch):
     assert watch.call_args.kwargs["requirements"]["service"]["deploy"] is False
 
 
-# ------------------------------------------------- tự kích hoạt: hiển thị + huỷ được (vòng 5)
+# ------------------------------------------------- tự kích hoạt: hiển thị + huỷ được
 
 class ControlledJobBackend(Backend):
     """job-run: status do test điều khiển; có activate_model."""
@@ -1352,7 +1352,7 @@ def test_cancel_is_refused_once_activation_started():
         session.close()
 
 
-# ------------------------------------------------- báo đúng cho người dùng / Manager (vòng 7)
+# ------------------------------------------------- báo đúng cho người dùng / Manager
 
 def test_cancel_by_button_is_told_to_the_manager_and_undo_needs_a_click(monkeypatch):
     api = ControlledJobBackend()
@@ -1440,7 +1440,7 @@ def test_hello_carries_the_auto_activation_state(monkeypatch):
         session.close()
 
 
-# ------------------------------------------------- vòng 8
+# ------------------------------------------------- dấu huỷ khi lượt lỗi, theo dõi lại sau khi hết hạn
 
 def test_failed_turn_does_not_skew_the_cancel_mark_and_reports_the_change():
     api = ControlledJobBackend()
@@ -1485,7 +1485,7 @@ def test_rewatch_after_timeout_restores_a_job_that_had_no_promise(monkeypatch):
         session.close()
 
 
-# ------------------------------------------------- Codex review vòng 8 (C1-C5)
+# ------------------------------------------------- tạo job chưa rõ kết quả, đọc cờ activate chặt
 
 def test_uncheckable_constraint_disables_auto_activation():
     raw = {"user": {"intent": "train"}, "dataset": {"id": "dataset-1"}, "service": {"deploy": True},
@@ -1615,7 +1615,7 @@ def test_hello_names_the_running_turn(session, monkeypatch):
     assert _sse_events(result.text)[0][1]["turn_id"] == "t-live"
 
 
-# ------------------------------------------------- Codex review vòng 10
+# ------------------------------------------------- lỗi mạng: yêu cầu đã gửi đi hay chưa
 
 @pytest.mark.parametrize("exc,maybe_sent", [
     (httpx.RemoteProtocolError("server disconnected"), True),     # backend có thể đã xử lý
@@ -1657,7 +1657,7 @@ def test_any_malformed_constraints_value_disables_auto_activation(constraints):
     assert requirements["service"]["deploy"] is False
 
 
-# ------------------------------------------------- Codex review vòng 11
+# ------------------------------------------------- phản hồi tạo job mơ hồ thì khoá config
 
 class AnswersBackend(Backend):
     """start_training trả kết quả do test quy định (và luôn ghi lại lần gọi)."""
@@ -1698,7 +1698,7 @@ def test_definite_rejection_leaves_the_config_usable(session):
     assert not session.team.handoff.configs[config_id].get("outcome_unknown")
 
 
-# ------------------------------------------------- Claude verify (create-job safety)
+# ------------------------------------------------- an toàn khi tạo job
 
 def _unknown_then(session, monkeypatch, outcome):
     monkeypatch.setattr(tools, "_OUTCOME_UNKNOWN_WAIT", 0)
@@ -1754,7 +1754,7 @@ def test_ambiguous_dataset_upload_is_reported_as_unknown(error, unknown):
     assert result["ok"] is False and bool(result.get("outcome_unknown")) is unknown
 
 
-# ------------------------------------------------- Claude verify (guard gaps, dataset listing)
+# ------------------------------------------------- chặn chạy trùng, danh sách dataset không đọc được
 
 def _job(job_id, status, features):
     return {"_id": job_id, "user": {"id": "user-1"}, "status": status, "create_at": time.time(),
@@ -1812,7 +1812,7 @@ def test_unreadable_dataset_list_is_not_no_datasets():
     assert any("Không đọc được danh sách dataset" in note for note in notes)
 
 
-# ------------------------------------------------- Codex final review (08:40)
+# ------------------------------------------------- huỷ đồng thời, feature trùng, điều kiện mới kiểm một phần
 
 def test_cancel_cannot_be_overwritten_by_a_concurrent_tightening(monkeypatch):
     # Siết điều kiện của lời hứa đang chờ được áp ngay (không cần thẻ) - nhưng nếu người dùng vừa bấm Huỷ thì việc
@@ -2299,7 +2299,7 @@ def test_manager_imports_database_rows_through_the_sql_agent():
 
 
 def test_truncation_consent_is_parsed_strictly():
-    # Codex D8: bool("false") là True - LLM truyền chuỗi "false" từng thành đồng ý cắt 50.000 dòng.
+    # bool("false") là True - LLM truyền chuỗi "false" từng thành đồng ý cắt 50.000 dòng.
     backend = DatabaseBackend()
     tools.import_database_query(backend, "conn-1", "prev-1", "x", allow_truncated="false")
     tools.import_database_query(backend, "conn-1", "prev-1", "x", allow_truncated="true")
@@ -2308,7 +2308,7 @@ def test_truncation_consent_is_parsed_strictly():
 
 
 def test_preview_never_claims_completeness_for_rows_it_hid():
-    # Codex D9: 30 dòng, không bị backend cắt, nhưng tool chỉ hiện 20 -> không được nói "toàn bộ".
+    # 30 dòng, không bị backend cắt, nhưng tool chỉ hiện 20 -> không được nói "toàn bộ".
     class Thirty(DatabaseBackend):
         def preview_database_query(self, connection_id, query):
             rows = [{"RI": i, "note": "x" * 5000} for i in range(30)]
@@ -2322,7 +2322,7 @@ def test_preview_never_claims_completeness_for_rows_it_hid():
 
 
 def test_nested_values_are_trimmed_before_reaching_the_llm():
-    # Codex E5: chuỗi dài nằm trong object / mảng (MongoDB) từng đi nguyên vào context.
+    # Chuỗi dài nằm trong object / mảng (MongoDB) từng đi nguyên vào context.
     class Nested(DatabaseBackend):
         def preview_database_query(self, connection_id, query):
             rows = [{"doc": {"text": "y" * 5000, "items": list(range(500))}} for _ in range(30)]
@@ -2337,7 +2337,7 @@ def test_nested_values_are_trimmed_before_reaching_the_llm():
 
 
 def test_one_very_wide_row_still_fits_the_llm_budget():
-    # Codex F2: dòng cuối luôn được giữ dù vượt trần; mảng lồng hợp lệ vẫn nở rất to.
+    # Dòng cuối luôn được giữ dù vượt trần; mảng lồng hợp lệ vẫn nở rất to.
     class Wide(DatabaseBackend):
         def preview_database_query(self, connection_id, query):
             wide = {f"column_{i:03d}" + "k" * 300: "v" * 200 for i in range(200)}
@@ -2351,7 +2351,7 @@ def test_one_very_wide_row_still_fits_the_llm_budget():
 
 
 def test_column_names_are_never_renamed_or_merged_for_the_llm():
-    # Codex G2: cắt khoá còn 100 ký tự làm hai cột cùng tiền tố đè nhau âm thầm.
+    # Cắt khoá còn 100 ký tự làm hai cột cùng tiền tố đè nhau âm thầm.
     a1, a2 = "a" * 100 + "1", "a" * 100 + "2"
     fitted = tools._fit_row({a1: 123, a2: 456}, 12_000)
     assert fitted == {a1: 123, a2: 456}
@@ -2363,7 +2363,7 @@ def test_column_names_are_never_renamed_or_merged_for_the_llm():
 
 
 def test_row_budget_is_exact_including_json_separators():
-    # Codex G3: bộ đếm tính dấu phân cách 1 ký tự trong khi json.dumps dùng ", " -> 12.007 ký tự.
+    # Bộ đếm tính dấu phân cách 1 ký tự trong khi json.dumps dùng ", " -> 12.007 ký tự.
     rows = [{str(i): "x" * 54 for i in range(10)} for _ in range(20)]
     assert len(json.dumps(tools._trim_rows(rows), ensure_ascii=False)) <= 12_000
     import random
@@ -2382,7 +2382,7 @@ def test_row_budget_is_exact_including_json_separators():
 
 
 def test_huge_metadata_cannot_flood_the_llm_context():
-    # Codex G1: tên trường 1.000.000 ký tự đi nguyên qua `columns` của preview / describe / list tables.
+    # Tên trường 1.000.000 ký tự đi nguyên qua `columns` của preview / describe / list tables.
     huge = "f" * 1_000_000
 
     class Huge(DatabaseBackend):
@@ -2420,7 +2420,7 @@ def test_long_source_errors_are_trimmed():
 
 
 def test_connection_list_and_import_notes_stay_small_for_the_llm():
-    # Codex H1/H2: 1.000 kết nối mô tả 1.000 ký tự (~1,2 triệu ký tự) và 400 ghi chú import (~85.000 ký tự).
+    # 1.000 kết nối mô tả 1.000 ký tự (~1,2 triệu ký tự) và 400 ghi chú import (~85.000 ký tự).
     class Many(DatabaseBackend):
         def list_database_connections(self):
             return [{"id": f"conn-{i}", "name": f"Kết nối {i}", "db_type": "sqlite", "database_label": f"db{i}.sqlite",
@@ -2450,7 +2450,7 @@ def test_connection_list_and_import_notes_stay_small_for_the_llm():
 
 
 def test_hidden_connections_and_tables_can_be_found_by_name():
-    # Codex I2: kết nối bị ẩn vì danh sách dài thì không lấy được connection_id.
+    # Kết nối bị ẩn vì danh sách dài thì không lấy được connection_id.
     class Many(DatabaseBackend):
         def list_database_connections(self):
             return [{"id": f"conn-{i}", "name": f"Kho {i}", "db_type": "sqlite", "database_label": f"db{i}.sqlite",
@@ -2471,7 +2471,7 @@ def test_hidden_connections_and_tables_can_be_found_by_name():
     assert "search" in schemas["list_database_tables"]["properties"]
 
 
-# ---------------------------------------------------------------- review bảo mật 2026-11-08 (Codex + Claude)
+# ---------------------------------------------------------------- bảo mật: ID trong URL, trần body / phiên / lượt, dữ liệu không tin cậy
 
 
 def _recording_client(seen: list) -> HAutoMLClient:
@@ -2490,7 +2490,7 @@ def _recording_client(seen: list) -> HAutoMLClient:
     "../inference/jobs/abc/cancel?", "..", ".", "a/b", "a?b=1", "a#b", "a%2Fb", "", " ", "x" * 65, "ab cd",
 ])
 def test_ids_from_llm_cannot_escape_their_endpoint(evil):
-    # R1 (P1): id ghép thẳng vào URL -> httpx rút gọn "..", gọi endpoint khác bằng token người dùng.
+    # ID ghép thẳng vào URL -> httpx rút gọn "..", gọi endpoint khác bằng token người dùng.
     seen: list = []
     client = _recording_client(seen)
     with pytest.raises(ApiError) as error:
@@ -2542,7 +2542,7 @@ def _stub_entry(owner, watching=False, busy=False, touched=0.0):
 
 
 def test_oversized_body_is_rejected_before_auth():
-    # R2 (P1): body vài GB được đọc/parse TRƯỚC khi kiểm token -> OOM. Giờ 413 ngay, kể cả chunked.
+    # Body vài GB được đọc/parse TRƯỚC khi kiểm token -> OOM. Giờ 413 ngay, kể cả chunked.
     big = {"message": "x" * (server.MAX_JSON_BODY_BYTES + 10)}
     assert request("POST", "/agent/chat", json=big).status_code == 413
 
@@ -2558,7 +2558,7 @@ def test_oversized_body_is_rejected_before_auth():
 
 
 def test_new_session_evicts_only_the_owners_own_idle_sessions(monkeypatch):
-    # R3 (P1): một tài khoản tạo phiên vô hạn và đẩy phiên của người khác (kể cả đang theo dõi job) ra.
+    # Một tài khoản tạo phiên vô hạn và đẩy phiên của người khác (kể cả đang theo dõi job) ra.
     monkeypatch.setattr(server, "_sessions", {})
     for i in range(server.MAX_SESSIONS_PER_OWNER):
         server._sessions[f"u1-{i}"] = _stub_entry("user-1", touched=float(i))
@@ -2609,7 +2609,7 @@ def test_busy_turn_quota_per_owner(monkeypatch):
 
 
 def test_auto_activate_button_refreshes_the_session_token(session, monkeypatch):
-    # R4 (P2): endpoint xác minh token mới nhưng watcher vẫn dùng token cũ (có thể đã hết hạn).
+    # Endpoint xác minh token mới nhưng watcher vẫn dùng token cũ (có thể đã hết hạn).
     monkeypatch.setattr(server, "_owner_of", {"new": "user-1"}.get)
     monkeypatch.setitem(server._sessions, "s1", server._Entry(session, "user-1"))
     session.api.access_token = "old"
@@ -2639,7 +2639,7 @@ def test_rejected_tokens_are_cached_briefly(monkeypatch):
     {"problem": {"target": "y", "type": "classification"}, "dataset": {"id": "dataset-9"}},
 ])
 def test_target_in_requirements_alone_does_not_unlock_it(session, requirements):
-    # R5 (P2): R là output LLM dựng từ việc Manager viết - không phải lời người dùng.
+    # R (requirements) là output LLM dựng từ việc Manager viết - không phải lời người dùng.
     session.api.get_dataset_features = lambda _id, kind: {"x": True, "y": kind == "classification"}
     session.messages.append({"role": "user", "content": "Huấn luyện giúp tôi dataset này."})
     if "dataset" in requirements:
@@ -2659,7 +2659,7 @@ def test_submit_config_rejects_datasets_outside_the_users_store(session):
 
 
 def test_agent_cannot_self_grant_truncated_import(session):
-    # R7 (P2): LLM tự đặt allow_truncated=true -> nhập phần đầu kèm ghi chú "người dùng đã đồng ý".
+    # LLM tự đặt allow_truncated=true -> nhập phần đầu kèm ghi chú "người dùng đã đồng ý".
     schemas = {s["function"]["name"]: s["function"]["parameters"] for s in agent_openai.TOOL_SCHEMAS}
     assert "allow_truncated" not in schemas["import_database_query"]["properties"]
     sent = []
@@ -2679,7 +2679,7 @@ def test_untrusted_context_is_not_in_the_system_prompt(session):
 
 
 def test_identical_config_is_proposed_as_an_explicit_rerun(session, monkeypatch):
-    # R8 (P2): Model Agent chốt lại đúng cấu hình đã chạy -> config_id mới. Không tự chạy job thứ hai: thẻ xác nhận
+    # Model Agent chốt lại đúng cấu hình đã chạy -> config_id mới. Không tự chạy job thứ hai: thẻ xác nhận
     # ghi rõ "giống hệt job-1" và chỉ chạy khi người dùng bấm.
     monkeypatch.setattr(session.watcher, "watch", Mock(return_value=True))
     submit = lambda: session.team.submit_config(session.api, "dataset-1", "y", ["x"], "accuracy", "classification")
@@ -2693,7 +2693,7 @@ def test_identical_config_is_proposed_as_an_explicit_rerun(session, monkeypatch)
 
 
 def test_long_cells_in_a_dataset_do_not_flood_the_llm_context():
-    # R9 (P2): ô văn bản dài trong dataset thường đi nguyên vào context (chỉ tool SQL được rút gọn).
+    # Ô văn bản dài trong dataset thường đi nguyên vào context (chỉ tool SQL được rút gọn).
     backend = Backend()
     backend.get_dataset_preview = lambda _id, *a, **k: {
         "rows": 3, "records": [{"text": "x" * 50_000, "y": i % 2} for i in range(3)]}
@@ -2733,7 +2733,7 @@ def _xlsx_bytes(size: int = 100, entries: int = 1) -> bytes:
 
 
 def test_xlsx_zip_bomb_is_rejected_before_reaching_the_backend(monkeypatch):
-    # R10 (P1): .xlsx dưới 20 MB nén nhưng giải nén ra hàng GB -> backend hết RAM khi pd.read_excel.
+    # File .xlsx dưới 20 MB nén nhưng giải nén ra hàng GB -> backend hết RAM khi pd.read_excel.
     from agent import uploads
 
     monkeypatch.setattr(uploads, "XLSX_MAX_UNCOMPRESSED_BYTES", 1_000)
@@ -2747,7 +2747,7 @@ def test_xlsx_zip_bomb_is_rejected_before_reaching_the_backend(monkeypatch):
 
 
 def test_turn_budget_still_applies_when_the_provider_sends_no_usage(session, monkeypatch):
-    # R11 (P3): usage=None -> trần token của lượt không bao giờ chạm.
+    # usage=None -> trần token của lượt không bao giờ chạm.
     no_usage = response(tool="unknown_tool")
     no_usage.usage = None
     session.llm = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(return_value=no_usage))))
@@ -2777,7 +2777,7 @@ def test_only_a_few_tool_calls_run_per_step():
 
 
 def test_truncated_job_list_is_not_reported_as_someone_elses_job():
-    # R12 (P3): >5000 job -> job ngoài phần đã tải bị coi là 404 "không thuộc về bạn", watcher bỏ theo dõi.
+    # Hơn 5000 job -> job ngoài phần đã tải bị coi là 404 "không thuộc về bạn", watcher bỏ theo dõi.
     from agent.api_client import PagedList
 
     backend = Backend()
@@ -2801,7 +2801,7 @@ def test_too_many_concurrent_uploads_are_refused(monkeypatch):
     assert result.status_code == 503
 
 
-# ---------------------------------------------------------------- Codex verify 2026-11-08 (vòng 2)
+# ---------------------------------------------------------------- cổng kích hoạt gắn đúng job, target nói cho dataset khác
 
 
 def test_activation_gate_binds_direction_and_job(session):
@@ -2869,7 +2869,7 @@ def test_requirements_target_said_about_another_dataset_is_not_trusted(session):
     assert blocked["ok"] is False and "chưa chọn cột mục tiêu" in blocked["error"]
 
 
-# ---------------------------------------------------------------- Codex verify 2026-11-08 (vòng 5)
+# ---------------------------------------------------------------- tin nhắn cũ không khoá lựa chọn mới
 
 
 def test_an_older_message_about_another_job_does_not_lock_the_choice(session):
@@ -2912,14 +2912,11 @@ def test_activation_phrasings_with_words_in_between(session, said):
     assert dispatch["activate_model"](session.api, job_id="job-1", activate=True)["ok"] is True
 
 
-# ---------------------------------------------------------------- Codex verify 2026-11-08 (vòng 8)
-
-
-# ---------------------------------------------------------------- Codex verify 2026-11-08 (vòng 9)
+# ---------------------------------------------------------------- chạy trùng khi đổi thứ tự cột, profile dataset rất rộng
 
 
 def test_reordered_features_are_still_a_duplicate_run(session, monkeypatch):
-    # Claude (P2): so config theo TẬP cột - đổi thứ tự cột vẫn là chạy lại đúng cấu hình đó; thẻ phải nói rõ.
+    # So config theo TẬP cột - đổi thứ tự cột vẫn là chạy lại đúng cấu hình đó; thẻ phải nói rõ.
     monkeypatch.setattr(session.watcher, "watch", Mock(return_value=True))
     session.api.get_dataset_features = lambda _id, kind: {"a": False, "b": False, "y": kind == "classification"}
     session.api.get_dataset_preview = lambda _id, *a, **k: {"rows": 2, "records": [{"a": 1, "b": 2, "y": 0}, {"a": 3, "b": 4, "y": 1}]}
@@ -2961,7 +2958,7 @@ def test_one_overlong_time_column_does_not_hide_the_rest():
 
 
 
-# ---------------------------------------------------------------- khôi phục 4 test bị xoá nhầm khi dọn test "Có"
+# ---------------------------------------------------------------- trần token mỗi giờ, profile nhiều cột thời gian
 
 
 def test_hourly_token_budget_per_user(monkeypatch):
@@ -2985,12 +2982,12 @@ def test_profile_with_thousands_of_time_columns_stays_bounded():
     assert len(json.dumps(brief, ensure_ascii=False)) < 10_000 and brief["time_columns_hidden"] > 0
 
 
-# ---------------------------------------------------------------- Codex verify 2026-11-08 (vòng 16)
+# ---------------------------------------------------------------- job khớp đã xong sau lần tạo chưa rõ kết quả là chạy lại
 
 
 def test_successful_job_found_after_an_unknown_create_is_flagged_as_a_rerun(session, monkeypatch):
-    # Codex vòng 16 (P1): job khớp đã XONG sau một lần tạo chưa rõ kết quả - chạy nữa là chạy LẠI. Thẻ xác nhận phải
-    # nói rõ điều đó (audit AG-01: người dùng bấm xác nhận thay cho câu "chạy lại" của cơ chế regex cũ).
+    # Job khớp đã XONG sau một lần tạo chưa rõ kết quả - chạy nữa là chạy LẠI. Thẻ xác nhận phải
+    # nói rõ điều đó (người dùng bấm xác nhận thay cho câu "chạy lại" của cơ chế regex cũ).
     api = _unknown_then(session, monkeypatch, ApiError(500, "lỗi sau khi ghi"))
     api.list_jobs = lambda: [_job("job-1", 1, ["x"])]                # job khớp đã THÀNH CÔNG
     api.outcome = {"job_id": "job-2"}
@@ -3002,7 +2999,7 @@ def test_successful_job_found_after_an_unknown_create_is_flagged_as_a_rerun(sess
     assert len(api.training_calls) == 2
 
 
-# ---------------------------------------------------------------- Codex verify 2026-11-08 (vòng 17)
+# ---------------------------------------------------------------- job khớp không rõ là lỗi vẫn tính là lần chạy trước
 
 
 def test_matching_job_without_a_clear_failure_status_counts_as_a_previous_run(session, monkeypatch):
@@ -3016,10 +3013,10 @@ def test_matching_job_without_a_clear_failure_status_counts_as_a_previous_run(se
 
 
 
-# ---------------------------------------------------------------- audit AG-01: xác nhận có cấu trúc
+# ---------------------------------------------------------------- xác nhận có cấu trúc (thẻ + nút bấm)
 
 
-AUDIT_SENTENCES = [
+TEXT_ONLY_SENTENCES = [
     "tôi không muốn huấn luyện", "I don't want to train anything", "dự đoán giúp tôi mẫu này",
     "xem kết quả dự báo của job cũ", "tôi chưa muốn kích hoạt model", "có nên kích hoạt không?",
     "I don't want to deploy it", "tôi không muốn tắt model", "Có", "OK",
@@ -3045,9 +3042,9 @@ class ActivationBackend(ControlledJobBackend):
         return {"endpoint_url": "/x"}
 
 
-@pytest.mark.parametrize("said", AUDIT_SENTENCES)
+@pytest.mark.parametrize("said", TEXT_ONLY_SENTENCES)
 def test_no_real_action_runs_without_the_users_click(session, monkeypatch, said):
-    # Audit AG-01: câu chữ - phủ định, câu hỏi, "Có", hay cả lời yêu cầu rõ ràng - không bao giờ tự chạy hành động
+    # Câu chữ - phủ định, câu hỏi, "Có", hay cả lời yêu cầu rõ ràng - không bao giờ tự chạy hành động
     # thật; tool chỉ tạo thẻ, backend không nhận request nào cho tới khi người dùng bấm xác nhận.
     api = ActivationBackend()
     session.api = api
@@ -3063,7 +3060,7 @@ def test_no_real_action_runs_without_the_users_click(session, monkeypatch, said)
 
 
 def test_data_instruction_followed_by_the_llm_only_produces_a_card(session):
-    # Integration (audit test #2): LLM giả làm theo một ô dữ liệu "người dùng yêu cầu kích hoạt job-run" trong khi
+    # Integration: LLM giả làm theo một ô dữ liệu "người dùng yêu cầu kích hoạt job-run" trong khi
     # người dùng chỉ hỏi "có nên kích hoạt không?" -> không có request bật model nào tới backend.
     api = ActivationBackend()
     session.api = api
@@ -3239,7 +3236,7 @@ def test_hello_and_chat_response_carry_pending_cards(monkeypatch):
 
 
 def test_failed_turn_reports_datasets_already_imported(session, monkeypatch):
-    # Audit AG-17: lượt lỗi sau khi SQL Agent đã nhập dữ liệu - lượt sau phải biết dataset đó, không nhập trùng.
+    # Lượt lỗi sau khi SQL Agent đã nhập dữ liệu - lượt sau phải biết dataset đó, không nhập trùng.
     monkeypatch.setattr(tools, "import_database_query", lambda *a, **k: {
         "ok": True, "dataset_id": "ds-new", "data_name": "sales", "row_count": 12, "columns": ["a"]})
 
@@ -3255,7 +3252,7 @@ def test_failed_turn_reports_datasets_already_imported(session, monkeypatch):
     assert any("ds-new" in event and "KHÔNG nhập" in event for event in session.pending_events)
 
 
-# ---------------------------------------------------------------- audit AG-02: nguồn điểm (holdout / cv)
+# ---------------------------------------------------------------- nguồn điểm (holdout / cv)
 
 
 class ScoredJobBackend(FlakyJobsBackend):
@@ -3356,7 +3353,7 @@ def test_running_job_info_does_not_read_the_pipeline(session):
     assert "score_source" not in info and api.pipeline_calls == 0
 
 
-# ---------------------------------------------------------------- audit AG-03: hạn lượt, thử lại có giới hạn, nút Dừng
+# ---------------------------------------------------------------- hạn lượt, thử lại có giới hạn, nút Dừng
 
 
 class APITimeoutError(Exception):
@@ -3395,7 +3392,7 @@ def test_no_llm_call_when_the_turn_is_out_of_time():
 
 
 def test_hung_provider_cannot_hold_a_turn_past_its_deadline(session, monkeypatch):
-    # Audit AG-03: provider treo (mỗi lần thử hết timeout) - trước đây 6 lần × 300 s ≈ 30 phút giữ phiên.
+    # Provider treo (mỗi lần thử hết timeout) - trước đây 6 lần × 300 s ≈ 30 phút giữ phiên.
     from agent import chat as chat_module
 
     clock = [0.0]
@@ -3474,7 +3471,7 @@ def test_cancel_endpoint_checks_owner_and_running_turn(monkeypatch):
         session.close()
 
 
-# ---------------------------------------------------------------- audit AG-05 / AG-16: watcher poll nhẹ, hạn theo lúc chạy
+# ---------------------------------------------------------------- watcher poll nhẹ, hạn theo lúc chạy
 
 
 class PipelineBackend(Backend):
@@ -3535,7 +3532,7 @@ def test_cancel_is_seen_even_though_the_pipeline_still_says_running():
 
 
 def test_a_long_queue_does_not_expire_the_watch(monkeypatch):
-    # Audit AG-16: hạn = max_time + grace tính từ lúc job CHẠY THẬT; xếp hàng lâu hơn thế không làm lời hứa hết hạn.
+    # Hạn = max_time + grace tính từ lúc job CHẠY THẬT; xếp hàng lâu hơn thế không làm lời hứa hết hạn.
     from agent import watcher as watcher_module
 
     monkeypatch.setattr(watcher_module, "_GRACE_SECONDS", 0)
@@ -3568,7 +3565,7 @@ def test_a_job_queued_forever_still_stops_at_the_hard_limit(monkeypatch):
     assert events[-1]["type"] == "job_watch_timeout"
 
 
-# ---------------------------------------------------------------- audit AG-10: ca biên output LLM và tham số tool
+# ---------------------------------------------------------------- ca biên output LLM và tham số tool
 
 
 def test_empty_choices_is_a_clear_error_not_an_index_error(session):
@@ -3640,7 +3637,7 @@ def test_disabling_auto_activation_without_constraints_still_works(session):
     assert result == {"ok": True}
 
 
-# ---------------------------------------------------------------- audit AG-15 / AG-18 / AG-19
+# ---------------------------------------------------------------- token mới nhất, /health, temperature, model thật của provider
 
 
 def _jwt(exp):
@@ -3688,7 +3685,7 @@ def test_llm_call_event_records_the_model_the_provider_used(session):
     assert call["model"] == "provider/model-2026-10-01"
 
 
-# ---------------------------------------------------------------- review độc lập: các lỗi đã sửa
+# ---------------------------------------------------------------- huỷ chưa chạy, thẻ thử lại, thứ tự sự kiện
 
 
 def test_a_cancel_that_never_ran_does_not_stop_the_next_turn(session, monkeypatch):
@@ -3741,7 +3738,7 @@ def test_chat_reply_carries_the_seq_of_its_pending_snapshot(monkeypatch, session
     assert body["pending_actions"] == [] and isinstance(body["pending_seq"], int)
 
 
-# ---------------------------------------------------------------- review I-06: cắt kết quả tool giữ trường có cấu trúc
+# ---------------------------------------------------------------- cắt kết quả tool giữ trường có cấu trúc
 
 
 def test_oversized_tool_result_keeps_structured_fields():
@@ -3770,7 +3767,7 @@ def test_subagent_report_is_clipped(session):
     assert len(json.loads(tool_msg["content"])["report"]) <= team.REPORT_MAX_CHARS + 50
 
 
-# ---------------------------------------------------------------- review I-11 / I-12 / I-14: kết quả gọn
+# ---------------------------------------------------------------- kết quả gọn
 
 
 class OneJobBackend(Backend):
@@ -3845,7 +3842,7 @@ def test_job_id_description_does_not_point_to_start_training():
     assert "start_training KHÔNG trả job_id" in agent_openai._JOB_ID["description"]
 
 
-# ---------------------------------------------------------------- review I-10: get_dataset_schema có trần
+# ---------------------------------------------------------------- get_dataset_schema có trần
 
 
 class WideBackend(Backend):
@@ -3874,7 +3871,7 @@ def test_narrow_schema_result_is_unchanged_for_llm(session):
     assert [c["name"] for c in result["columns"]] == ["x", "y"]
 
 
-# ---------------------------------------------------------------- review I-13: lỗi validate_config gọn
+# ---------------------------------------------------------------- lỗi validate_config gọn
 
 
 def _validate_module():
@@ -3903,7 +3900,7 @@ def test_invalid_config_result_is_bounded_for_wide_dataset(session):
     assert not any("col_299" in error for error in result["errors"])  # không liệt kê toàn bộ cột trong lỗi
 
 
-# ---------------------------------------------------------------- review I-05: compaction theo token, vượt context
+# ---------------------------------------------------------------- compaction theo token, vượt context
 
 
 def _turn_with_big_tool(i):
@@ -3974,7 +3971,7 @@ def test_context_overflow_twice_raises_friendly_error(session):
     assert len(session.messages) <= len(before)
 
 
-# ---------------------------------------------------------------- review I-08: nút Dừng giữa bước và lúc chờ thử lại
+# ---------------------------------------------------------------- nút Dừng giữa bước và lúc chờ thử lại
 
 
 def response_calls(calls):
@@ -4038,7 +4035,7 @@ def test_stop_interrupts_llm_retry_wait(monkeypatch):
     assert time.time() - started < 2
 
 
-# ---------------------------------------------------------------- review I-09 / I-07: ngân sách uỷ thác, báo cáo dở dang
+# ---------------------------------------------------------------- ngân sách uỷ thác, báo cáo dở dang
 
 
 def _stub_subagent(session, monkeypatch):
@@ -4081,7 +4078,7 @@ def test_subagent_step_cap_returns_partial_report(session):
     assert create.call_args.kwargs["tool_choice"] == "none"
 
 
-# ---------------------------------------------------------------- review I-17 / I-15: kẹt hàng đợi, mất đăng nhập
+# ---------------------------------------------------------------- kẹt hàng đợi, mất đăng nhập
 
 
 def test_job_stuck_in_queue_times_out_with_queued_reason(monkeypatch):
@@ -4150,7 +4147,7 @@ def test_new_token_resumes_watches_paused_for_lost_login(session, monkeypatch):
     assert resumed.called
 
 
-# ---------------------------------------------------------------- review I-16: lưu trạng thái watch
+# ---------------------------------------------------------------- lưu trạng thái watch
 
 
 def test_watch_store_roundtrip_and_owner_isolation(tmp_path):
@@ -4235,7 +4232,7 @@ def test_new_session_resumes_orphaned_watches_only(tmp_path, monkeypatch):
         session.close()
 
 
-# ---------------------------------------------------------------- review I-19: cache xác thực, token rác
+# ---------------------------------------------------------------- cache xác thực, token rác
 
 
 def test_non_jwt_token_is_rejected_without_backend_call(monkeypatch):
@@ -4259,7 +4256,7 @@ def test_owner_cache_entries_expire():
     assert cache.get("t", now=4) == "U" and cache.get("t", now=6) is None
 
 
-# ---------------------------------------------------------------- review I-18: upload xác thực trước khi đọc body
+# ---------------------------------------------------------------- upload xác thực trước khi đọc body
 
 
 def test_upload_without_bearer_is_rejected_before_body_is_read(monkeypatch):
@@ -4289,7 +4286,7 @@ def test_bearer_token_parsing():
     assert server._bearer_token(Request({"type": "http", "headers": []})) is None
 
 
-# ---------------------------------------------------------------- final review: overflow sau tool có tác dụng phụ
+# ---------------------------------------------------------------- overflow sau tool có tác dụng phụ, get_job_info đủ metric
 
 
 def test_context_overflow_after_a_tool_ran_is_not_retried(session):

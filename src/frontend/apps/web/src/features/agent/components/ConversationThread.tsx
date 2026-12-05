@@ -15,7 +15,7 @@ interface Props {
   liveTrace: TurnTrace | null;
   jobs: Record<string, JobView>;
   actions: JobActions;
-  /** Thẻ xác nhận hành động thật (audit AG-01) - hiện ở cuối khung chat, sau câu trả lời mới nhất. */
+  /** Thẻ xác nhận hành động thật - hiện ở cuối khung chat, sau câu trả lời mới nhất. */
   pendingActions?: Record<string, PendingActionView>;
   onDecide?: (actionId: string, decision: "confirm" | "reject", autoActivate?: boolean) => Promise<ActionOutcome>;
   busy?: boolean;

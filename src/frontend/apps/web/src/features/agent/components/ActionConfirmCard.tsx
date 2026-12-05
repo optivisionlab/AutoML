@@ -31,7 +31,7 @@ function constraintsText(list: { metric: string; op: string; value: number }[] |
 }
 
 /**
- * Thẻ xác nhận hành động thật (audit AG-01). Nội dung lấy từ `summary` do server dựng từ dữ liệu thật
+ * Thẻ xác nhận hành động thật. Nội dung lấy từ `summary` do server dựng từ dữ liệu thật
  * (config đã kiểm, bản ghi job) - không phải chữ LLM viết - nên người dùng thấy đúng việc sẽ xảy ra.
  * Agent không tự làm được việc này: chỉ cú bấm ở đây (POST /agent/confirm kèm mã một lần) mới chạy.
  */

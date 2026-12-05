@@ -216,7 +216,7 @@ def test_http_api_round_trip_without_leaking_secrets(env):
 
 @pytest.mark.parametrize("database", ["AutoML", "automl"])
 async def test_the_application_database_is_never_a_source(env, database):
-    # Codex D1: Mongo của chính HAutoML (thường không bật xác thực) chứa tbl_User của mọi người.
+    # Mongo của chính HAutoML (thường không bật xác thực) chứa tbl_User của mọi người.
     service, _, _ = env
     with pytest.raises(CustomException) as error:
         await _create(service, db_type="mongodb", database=database, host="localhost")
@@ -232,7 +232,7 @@ async def test_mongodb_is_off_until_hosts_are_configured(env, monkeypatch):
 
 
 def test_import_keeps_exact_integers_and_reports_type_problems():
-    # Codex D4: cột số nguyên có NULL từng thành float64 làm sai số lớn.
+    # Cột số nguyên có NULL từng thành float64 làm sai số lớn.
     import decimal
     from src.modules.database_connections.service import frame_for_import
 
@@ -247,7 +247,7 @@ def test_import_keeps_exact_integers_and_reports_type_problems():
 
 
 async def test_lost_insert_acknowledgement_keeps_the_file(env):
-    # Codex D6: Mongo đã ghi nhưng mất phản hồi -> không được xoá parquet của dataset đã tồn tại.
+    # Mongo đã ghi nhưng mất phản hồi -> không được xoá parquet của dataset đã tồn tại.
     service, dataset_repo, uploads = env
     original = dataset_repo.create_dataset
 
@@ -263,7 +263,7 @@ async def test_lost_insert_acknowledgement_keeps_the_file(env):
 
 
 async def test_crashed_import_is_recovered_without_a_duplicate(env):
-    # Codex D7: tiến trình chết sau khi tạo dataset, trước khi ghi kết quả preview.
+    # Tiến trình chết sau khi tạo dataset, trước khi ghi kết quả preview.
     service, dataset_repo, _ = env
     public = await _create(service)
     preview = await service.preview_query(USER, public.id, {"kind": "sql", "sql": "SELECT * FROM glass"})
@@ -292,7 +292,7 @@ def test_bson_int64_values_import_as_exact_integers():
 
 
 async def test_overlapping_attempts_keep_one_dataset_and_no_orphan_file(env, monkeypatch):
-    # Codex E2: lượt cũ quá hạn và lượt mới cùng ghi -> mỗi lượt một file, lượt thua xoá file của mình;
+    # Lượt cũ quá hạn và lượt mới cùng ghi -> mỗi lượt một file, lượt thua xoá file của mình;
     # lượt cũ không ghi đè được trạng thái của lượt mới.
     service, dataset_repo, uploads = env
     removed = []
@@ -320,7 +320,7 @@ async def test_overlapping_attempts_keep_one_dataset_and_no_orphan_file(env, mon
 
 
 async def test_overlapping_import_reports_the_dataset_actually_stored(env, monkeypatch):
-    # Codex F3: lượt thua từng trả số liệu của chính nó thay cho dataset thật (của lượt thắng).
+    # Lượt thua từng trả số liệu của chính nó thay cho dataset thật (của lượt thắng).
     service, dataset_repo, _ = env
     public = await _create(service)
     preview = await service.preview_query(USER, public.id, {"kind": "sql", "sql": "SELECT * FROM glass"})
@@ -341,7 +341,7 @@ async def test_overlapping_import_reports_the_dataset_actually_stored(env, monke
 
 
 async def test_overlong_column_names_are_refused_or_left_out(env):
-    # Codex G1: tên cột / trường dài (vd 1.000.000 ký tự) đi nguyên ra API và context agent.
+    # Tên cột / trường dài (vd 1.000.000 ký tự) đi nguyên ra API và context agent.
     import sqlite3
 
     service, _, _ = env
@@ -376,7 +376,7 @@ async def test_overlong_column_names_are_refused_or_left_out(env):
 
 
 async def test_describing_a_very_wide_table_stays_within_the_sql_limit(env):
-    # Codex H3: 200 cột tên 128 ký tự + 1 cột bị bỏ -> câu SELECT liệt kê ~26.000 ký tự, vượt trần 20.000.
+    # 200 cột tên 128 ký tự + 1 cột bị bỏ -> câu SELECT liệt kê ~26.000 ký tự, vượt trần 20.000.
     import sqlite3
 
     service, _, _ = env
@@ -395,7 +395,7 @@ async def test_describing_a_very_wide_table_stays_within_the_sql_limit(env):
 
 
 def test_import_notes_are_grouped_by_kind():
-    # Codex H2: một ghi chú cho mỗi cột -> 200 cột DECIMAL thành 200+ ghi chú trong response.
+    # Một ghi chú cho mỗi cột -> 200 cột DECIMAL thành 200+ ghi chú trong response.
     import decimal
     from src.modules.database_connections.service import frame_for_import
 
@@ -405,7 +405,7 @@ def test_import_notes_are_grouped_by_kind():
 
 
 async def test_generated_columns_are_described_like_select_star_returns_them(env):
-    # Codex I1: PRAGMA table_info bỏ cột GENERATED nhưng SELECT * vẫn trả chúng.
+    # PRAGMA table_info bỏ cột GENERATED nhưng SELECT * vẫn trả chúng.
     import sqlite3
 
     service, _, _ = env
@@ -422,7 +422,7 @@ async def test_generated_columns_are_described_like_select_star_returns_them(env
 
 
 def test_missing_values_and_out_of_range_integers_import_cleanly():
-    # Codex I3: NaN trong cột số nguyên (MongoDB) gây ValueError/500; UBIGINT 2^63 không vừa Int64.
+    # NaN trong cột số nguyên (MongoDB) gây ValueError/500; UBIGINT 2^63 không vừa Int64.
     import math
     from src.modules.database_connections.service import frame_for_import
 
@@ -434,7 +434,7 @@ def test_missing_values_and_out_of_range_integers_import_cleanly():
 
 
 async def test_column_names_are_stripped_consistently_and_clashes_are_reported(env):
-    # Codex I4: import bỏ khoảng trắng tên cột -> `x` và " x " trùng nhau, tên báo về lệch tên đã lưu.
+    # Import bỏ khoảng trắng tên cột -> `x` và " x " trùng nhau, tên báo về lệch tên đã lưu.
     service, dataset_repo, uploads = env
     public = await _create(service)
     clash = await service.preview_query(USER, public.id, {"kind": "sql", "sql": 'SELECT 1 AS x, 2 AS " x " FROM glass'})
@@ -501,11 +501,11 @@ async def test_server_sql_connection_hides_host_and_secret(env, monkeypatch):
     assert error.value.error_code == "SOURCE_ACCESS"
 
 
-# ---------------------------------------------------------------- review 2026-11-08: dọn bản xem trước
+# ---------------------------------------------------------------- dọn bản xem trước
 
 
 async def test_old_previews_are_pruned_per_user(env, monkeypatch):
-    # Codex (P2): mỗi preview thêm một document, chỉ hết hạn khi import -> kho phình vô hạn.
+    # Mỗi preview thêm một document, chỉ hết hạn khi import -> kho phình vô hạn.
     from src.modules.database_connections import service as service_module
 
     service, _, _ = env
@@ -584,7 +584,7 @@ async def test_repository_prune_query_against_mongo_semantics():
 
 
 async def test_prune_does_not_delete_a_preview_claimed_for_import_in_between():
-    # Codex vòng 2 (P2): prune tìm bản rảnh -> import chuyển bản đó sang running -> prune xoá theo _id.
+    # prune tìm bản rảnh -> import chuyển bản đó sang running -> prune xoá theo _id.
     from src.modules.database_connections.repository import ConnectionRepository
 
     database = mongomock.MongoClient().db

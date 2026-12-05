@@ -12,7 +12,7 @@ khi status ≠ 0 (mũi tên "theo dõi job" trong sơ đồ), rồi:
 
 Không gọi LLM. Lần hỏi thường chỉ đọc pipeline của MỘT job (GET /inference/jobs/{id}); danh sách job đầy đủ
 (GET /inference/jobs, lật trang) chỉ đọc lúc đầu, khi pipeline báo kết thúc / không đọc được, và định kỳ
-FULL_CHECK_EVERY lần một (audit AG-05).
+FULL_CHECK_EVERY lần một.
 """
 
 # Standard libraries
@@ -146,7 +146,7 @@ def summarize_job(job: dict, requirements: dict | None = None, score_source: str
     khác (precision, recall, f1...) nằm trong orther_model_scores. Thiếu phần này
     thì agent kết luận sai là "hệ thống không có các chỉ số khác".
 
-    score_source (audit AG-02): "holdout" | "cv" | None - điểm đo trên tập kiểm tra riêng hay là điểm
+    score_source: "holdout" | "cv" | None - điểm đo trên tập kiểm tra riêng hay là điểm
     cross-validation lạc quan (dataset ≤ 10.000 dòng). Luôn kèm, để không ai báo điểm CV như hiệu năng thật.
     """
     config = job.get("config") or {}
@@ -566,7 +566,7 @@ class JobWatcher:
         started = time.time()
         state = {
             "started": started, "last_status": None, "warned": None, "polls": 0, "phase": None,
-            # Hạn tính từ lúc job THẬT SỰ chạy (audit AG-16): còn "queued" (xếp hàng worker) thì hạn lùi theo,
+            # Hạn tính từ lúc job THẬT SỰ chạy: còn "queued" (xếp hàng worker) thì hạn lùi theo,
             # trong trần tuyệt đối _MAX_WATCH_SECONDS.
             "deadline": deadline, "budget": budget, "hard_deadline": started + _MAX_WATCH_SECONDS,
         }
@@ -773,7 +773,7 @@ class JobWatcher:
             }
         source = summary.get("score_source")
         if checks and source != "holdout":
-            # Audit AG-02: ràng buộc chỉ "đạt" theo điểm cross-validation (dataset ≤ 10.000 dòng: model thắng được
+            # Ràng buộc chỉ "đạt" theo điểm cross-validation (dataset ≤ 10.000 dòng: model thắng được
             # chọn bằng chính điểm đó, không có tập kiểm tra riêng) hoặc không rõ nguồn điểm - con số lạc quan,
             # không đủ để TỰ đưa model vào phục vụ. Người dùng quyết định qua thẻ xác nhận kích hoạt.
             return {

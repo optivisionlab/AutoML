@@ -2,8 +2,10 @@
  * Test cho lớp ánh xạ sự kiện -> trạng thái hiển thị. Sự kiện ở đây chép theo
  * payload thật của agent server (team.py, agent_openai.py, watcher.py).
  *
- * Chạy: npm run test:agent (ở src/frontend). Dùng node:test, không cần thêm
- * thư viện test.
+ * Chạy (ở src/frontend), dùng node:test, không cần thêm thư viện test:
+ *   npx tsc apps/web/src/features/agent/lib/eventAdapter.test.ts --outDir node_modules/.cache/agent-test \
+ *     --module commonjs --target es2020 --moduleResolution node --esModuleInterop --skipLibCheck --types node
+ *   node --test node_modules/.cache/agent-test/eventAdapter.test.js
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -679,7 +681,7 @@ test("bật lại tự kích hoạt sau khi lời hứa cũ hết hiệu lực: 
   assert.equal(applyWatchState(jobs, ["E"], { E: true }).E.autoActivateSkipped, undefined);
 });
 
-// ------------------------------------------------------------------ thẻ xác nhận (audit AG-01) và ảnh (AG-07)
+// ------------------------------------------------------------------ thẻ xác nhận và ảnh
 
 import { applyActionEvent, reconcileActions, visibleActions, type PendingActionView } from "./actions";
 import { MarkdownImage } from "./markdown";
@@ -738,14 +740,14 @@ test("model_activation chỉ đổi cờ kích hoạt của job đã có thẻ",
   assert.equal(applyJobEvent(jobs, { type: "model_activation", job_id: "job-9", activated: true }), jobs);
 });
 
-test("ảnh markdown không thành <img> và URL không vào DOM (AG-07)", () => {
+test("ảnh markdown không thành <img> và URL không vào DOM", () => {
   const element = MarkdownImage({ src: "https://attacker.example/?d=secret", alt: "biểu đồ" }) as any;
   assert.equal(element.type, "span");
   assert.ok(!JSON.stringify(element.props).includes("attacker.example"));
   assert.match(String(element.props.children), /biểu đồ/);
 });
 
-test("job_done mang nguồn điểm cho thẻ job (AG-02)", () => {
+test("job_done mang nguồn điểm cho thẻ job", () => {
   const base: Record<string, JobView> = { "job-1": { jobId: "job-1", status: "running" } };
   const cv = applyJobEvent(base, { type: "job_done", job_id: "job-1", status: 1, score_source: "cv", time: 2 });
   assert.equal(cv["job-1"].scoreSource, "cv");

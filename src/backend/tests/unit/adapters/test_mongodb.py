@@ -60,7 +60,7 @@ def test_dangerous_operators_never_reach_the_server(source, query):
 
 
 def test_result_budget_is_enforced_while_reading(source):
-    # Codex E1: không nạp hết document rồi mới đo - dừng ngay khi vượt trần.
+    # Không nạp hết document rồi mới đo - dừng ngay khi vượt trần.
     from src.adapters.query_runner import QueryFailedError
 
     with pytest.raises(QueryFailedError, match="quá lớn"):
@@ -70,7 +70,7 @@ def test_result_budget_is_enforced_while_reading(source):
 
 
 def test_bson_int64_is_normalised_to_int():
-    # Codex E4: PyMongo giải mã int64 thành bson.int64.Int64 (lớp con int) - mongomock thì không.
+    # PyMongo giải mã int64 thành bson.int64.Int64 (lớp con int) - mongomock thì không.
     import bson
     from bson.int64 import Int64
     from src.adapters.mongodb import normalize_document
@@ -82,7 +82,7 @@ def test_bson_int64_is_normalised_to_int():
 
 
 def test_rows_stay_sparse_and_field_explosions_are_refused():
-    # Codex F1: document mỗi cái một trường riêng từng bị điền đủ mọi cột -> hàng triệu ô.
+    # Document mỗi cái một trường riêng từng bị điền đủ mọi cột -> hàng triệu ô.
     from src.adapters.query_runner import QueryFailedError
 
     client = mongomock.MongoClient()

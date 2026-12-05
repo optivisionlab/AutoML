@@ -1,0 +1,10 @@
+# Context build của agent là src/backend (xem Dockerfile): chỉ gửi code agent và danh mục model.
+# BuildKit dùng file này thay cho src/backend/.dockerignore khi build bằng agent/Dockerfile.
+*
+!agent
+!assets/classification.yml
+!assets/regression.yml
+!assets/time_series.yml
+**/__pycache__
+**/*.pyc
+**/.pytest_cache

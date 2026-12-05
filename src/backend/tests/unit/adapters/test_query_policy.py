@@ -110,7 +110,7 @@ def test_safe_mongo_queries_are_normalised():
 
 
 def test_cte_in_a_subquery_does_not_hide_a_real_table_outside_it():
-    # Codex D5: tên CTE gom toàn cục từng cho bảng thật sqlite_master ở câu ngoài lọt qua.
+    # Tên CTE gom toàn cục từng cho bảng thật sqlite_master ở câu ngoài lọt qua.
     sql = ("SELECT name FROM sqlite_master WHERE EXISTS "
            "(WITH sqlite_master AS (SELECT 1) SELECT 1 FROM sqlite_master)")
     with pytest.raises(UnsafeQueryError, match="sqlite_master"):
@@ -153,11 +153,11 @@ POSTGRES_ATTACKS = [
     "CALL some_procedure()",
     "LISTEN chan",
     "NOTIFY chan",
-    # Review R1: từ khoá tài khoản viết không ngoặc (sqlglot đọc thành cột).
+    # Từ khoá tài khoản viết không ngoặc (sqlglot đọc thành cột).
     "SELECT user AS who FROM glass",
     "SELECT current_role",
     "SELECT type FROM glass WHERE user = 'hautoml_ro'",
-    # Review R2: generate_series + string_agg -> server hết bộ nhớ trước timeout.
+    # generate_series + string_agg -> server hết bộ nhớ trước timeout.
     "SELECT length(string_agg('xxxxxxxxxx', '')) AS n FROM (SELECT generate_series(1, 200000000)) AS s",
     "SELECT count(*) FROM (SELECT generate_series(1, 2000000000)) AS s",
 ]

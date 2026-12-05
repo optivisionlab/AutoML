@@ -1,5 +1,5 @@
 """
-Hành động thật chờ NGƯỜI DÙNG xác nhận (audit AG-01, AG-12).
+Hành động thật chờ NGƯỜI DÙNG xác nhận.
 
 LLM - và mọi dữ liệu nó đọc (tên cột, ô dữ liệu, bảng database, lỗi job) - không tự thực hiện được hành
 động thật: huấn luyện, bật / tắt model, bật tự kích hoạt. Tool chỉ ĐỀ NGHỊ: code kiểm điều kiện rồi tạo một

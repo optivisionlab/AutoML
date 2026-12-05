@@ -139,7 +139,7 @@ def test_sqlite_authorizer_only_reads_tables_the_validator_approved(sources):
 
 
 def test_memory_bombs_are_contained_by_the_worker_limit(sources):
-    # Codex D3: repeat()/printf cấp phát GB trong MỘT dòng; memory_limit của DuckDB không chặn được.
+    # repeat()/printf cấp phát GB trong MỘT dòng; memory_limit của DuckDB không chặn được.
     _, _, duckdb_path = sources
     with pytest.raises(QueryFailedError):
         run_duckdb(duckdb_path, _raw("SELECT length(repeat('x', 2000000000)) AS n", "duckdb"), {}, cap=1, timeout=20,
@@ -154,7 +154,7 @@ def test_oversized_results_are_refused_not_silently_cut(sources):
 
 
 def test_legacy_endpoint_cannot_read_files_through_a_duckdb_view(tmp_path, monkeypatch):
-    # Codex D2: endpoint cũ /datasets/database/* đọc view bằng SQLAlchemy -> view read_csv('/ngoài')
+    # Endpoint cũ /datasets/database/* đọc view bằng SQLAlchemy -> view read_csv('/ngoài')
     # đọc được file ngoài thư mục nguồn. Giờ đi qua bộ chạy tắt truy cập file ngoài.
     import duckdb
     from src.adapters.base import DatabaseConfig, QueryExecutionError
@@ -187,7 +187,7 @@ def test_legacy_endpoint_still_imports_a_real_table(sources, monkeypatch):
 
 
 def test_views_and_ctes_still_run_under_the_authorizer(tmp_path):
-    # Codex E3: authorizer từng chặn view (đọc bảng gốc) và CTE (SQLite báo đọc CTE như bảng).
+    # Authorizer từng chặn view (đọc bảng gốc) và CTE (SQLite báo đọc CTE như bảng).
     import sqlite3
 
     base = tmp_path / "sources"
@@ -207,7 +207,7 @@ def test_views_and_ctes_still_run_under_the_authorizer(tmp_path):
 
 
 def test_nested_views_run_under_the_authorizer(tmp_path):
-    # Codex F4: v2 -> v1 -> glass; SQLite báo view trong cùng (v1) khi đọc bảng gốc.
+    # v2 -> v1 -> glass; SQLite báo view trong cùng (v1) khi đọc bảng gốc.
     import sqlite3
 
     base = tmp_path / "sources"

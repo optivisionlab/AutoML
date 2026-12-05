@@ -1,7 +1,7 @@
 # Thư viện của agent (src/backend/agent). Cài riêng, không cần requirements của backend:
 #   pip install -r src/backend/agent/requirements.txt
 # Agent chỉ nói chuyện với backend qua HTTP nên không import code backend.
-# Cận trên theo major (audit AG-06): bản lớn mới không tự lọt vào image khi build lại. Bản đã kiểm 2026-11-08:
+# Cận trên theo major: bản lớn mới không tự lọt vào image khi build lại. Bản đã kiểm 2026-11-08:
 # openai 3.35.1, httpx 0.28.1, fastapi 0.146.0, uvicorn 0.54.0, langfuse 5.0.2, pyyaml 6.0.3, python-dotenv 1.2.4,
 # python-multipart 0.0.32.
 

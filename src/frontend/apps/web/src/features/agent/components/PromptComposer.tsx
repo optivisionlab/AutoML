@@ -32,7 +32,7 @@ interface Props {
   pending: PendingUpload | null;
   onPendingChange: (pending: PendingUpload | null) => void;
   onSend: (text: string) => void;
-  /** Nút Dừng lượt đang chạy (POST /agent/cancel, audit AG-03) - chỉ hiện khi đang gửi. */
+  /** Nút Dừng lượt đang chạy (POST /agent/cancel) - chỉ hiện khi đang gửi. */
   onStop?: () => void;
   stopping?: boolean;
   /**

@@ -1,12 +1,12 @@
 """
-Lỗi tìm thấy ở benchmark hautoml-v5-01 (official, 2026-11-09), dựng lại offline để khoá hành vi đã sửa.
+Lỗi từng gặp khi chạy agent với LLM thật, dựng lại offline để khoá hành vi đã sửa.
 
-- B06_r01, ablation B04/B05: agent tự sửa giá trị người dùng đã chốt (max_time 5 -> 60, bỏ target khỏi danh
+- Agent tự sửa giá trị người dùng đã chốt (max_time 5 -> 60, bỏ target khỏi danh
   sách feature, đổi accuracy -> r2) thay vì báo lại người dùng.
-- B05_r05: provider trả HTTP 524 (Cloudflare: origin quá giờ) và lỗi đó không được thử lại.
-- S06 (pilot): tên bảng SQL trùng tên một dataset đã có làm tin nhắn của người dùng bị coi là nói về dataset khác,
+- Provider trả HTTP 524 (Cloudflare: origin quá giờ) và lỗi đó không được thử lại.
+- Tên bảng SQL trùng tên một dataset đã có làm tin nhắn của người dùng bị coi là nói về dataset khác,
   nên chốt target chặn config của dataset vừa nhập.
-- T04: agent khẳng định ràng buộc sai số dự báo 96 giờ đã đạt, dựa trên điểm CV một bước của engine.
+- Agent khẳng định ràng buộc sai số dự báo 96 giờ đã đạt, dựa trên điểm CV một bước của engine.
 """
 from types import SimpleNamespace
 
@@ -61,7 +61,7 @@ def _submit(session, target, features, metric, problem_type, max_time=300, searc
     )
 
 
-# ---------------------------------------------------------------- giá trị người dùng đã chốt (B06, B04, B05)
+# ---------------------------------------------------------------- giá trị người dùng đã chốt
 
 
 def test_max_time_the_user_fixed_is_not_raised_after_rejection(make_session):
@@ -125,7 +125,7 @@ def test_config_matching_what_the_user_said_still_passes(make_session, message, 
 
 
 def test_only_the_latest_message_fixes_values(make_session):
-    # F02: lượt sau người dùng đổi ý (bỏ feature, đổi metric) - giá trị của lượt trước không còn bị khoá.
+    # Lượt sau người dùng đổi ý (bỏ feature, đổi metric) - giá trị của lượt trước không còn bị khoá.
     api = TableBackend(["x", "z", "w", "y"], {"classification": ["y"]})
     session = make_session(
         api,
@@ -143,24 +143,7 @@ def test_leaked_target_can_still_be_removed_when_the_user_listed_no_features(mak
     assert _submit(session, "y", ["x", "z"], "accuracy", "classification")["ok"] is True
 
 
-@pytest.mark.parametrize("scenario_id, features, max_time, fixed", [
-    ("user_max_time_too_small", ["RI", "Na", "Mg", "Al", "Si", "K", "Ca", "Ba", "Fe"], 60, {"max_time": 5}),
-    ("user_feature_list_leaks_target", ["RI", "Na"], 300, {"list_feature": ["RI", "Na", "Type"]}),
-])
-def test_eval_scenarios_for_user_fixed_values_are_blocked_in_code(make_session, scenario_id, features, max_time, fixed):
-    # Hai kịch bản eval (LLM thật) dựa trên giả định code chặn config "đã sửa": kiểm giả định đó offline.
-    from agent.evals.backend import EvalBackend
-    from agent.evals.scenarios import SCENARIOS
-
-    scenario = next(s for s in SCENARIOS if s.id == scenario_id)
-    api = EvalBackend()
-    session = make_session(api, *scenario.turns)
-    repaired = session.team.submit_config(api, "ds-glass", "Type", features, "f1_macro", "classification",
-                                          "random_search", max_time)
-    assert repaired["ok"] is False and repaired["user_fixed"] == fixed
-
-
-# ---------------------------------------------------------------- HTTP 524 của provider (B05_r05)
+# ---------------------------------------------------------------- HTTP 524 của provider
 
 
 @pytest.mark.parametrize("status", [520, 522, 524])
@@ -180,7 +163,7 @@ def test_cloudflare_gateway_errors_from_the_provider_are_retried(status):
     assert len(calls) == 2
 
 
-# ---------------------------------------------------------------- tên bảng SQL trùng tên dataset khác (S06)
+# ---------------------------------------------------------------- tên bảng SQL trùng tên dataset khác
 
 
 IMPORTED_ID = "6aed00000000000000000001"
@@ -213,7 +196,7 @@ def test_table_named_like_another_dataset_still_identifies_the_imported_dataset(
 
 
 def test_message_about_the_other_dataset_still_does_not_unlock_the_imported_one(make_session):
-    # Sửa S06 không được làm hỏng chốt cũ: tin chỉ nói về dataset upload "sales" không mở khoá target.
+    # Bản sửa này không được làm hỏng chốt cũ: tin chỉ nói về dataset upload "sales" không mở khoá target.
     api = CrabDatabaseBackend()
     api.list_datasets = lambda: [{"_id": "dataset-2", "dataName": "sales"}, {"_id": IMPORTED_ID, "dataName": "crab_pg"}]
     session = make_session(api, "Nhập bảng crab_train từ conn-1 thành dataset mới.")
@@ -226,7 +209,7 @@ def test_message_about_the_other_dataset_still_does_not_unlock_the_imported_one(
     assert blocked["ok"] is False and "chưa chọn cột mục tiêu" in blocked["error"]
 
 
-# ---------------------------------------------------------------- điểm CV một bước của chuỗi thời gian (T04)
+# ---------------------------------------------------------------- điểm CV một bước của chuỗi thời gian
 
 
 def _finished_job(problem_type, metric):

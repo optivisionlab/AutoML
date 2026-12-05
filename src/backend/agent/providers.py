@@ -27,7 +27,7 @@ load_dotenv()
 
 # Thời gian chờ MỘT lời gọi LLM (giây). SDK mặc định 600 giây và còn thử lại
 # tới max_retries lần, nên provider treo có thể giữ lượt chat gần một giờ. Lời
-# gọi chậm nhất đo được trong benchmark là ~169 giây (p99 ~37 giây).
+# gọi chậm nhất từng đo được là ~169 giây (p99 ~37 giây).
 DEFAULT_LLM_TIMEOUT = 300.0
 
 
@@ -266,7 +266,7 @@ def build_client(config: ProviderConfig, max_retries: int = 0):
     nhận được vẫn là openai.OpenAI, nhưng lời gọi đã được ghi lại. Vì thế phải
     import có điều kiện: không cấu hình Langfuse thì không patch gì cả.
 
-    max_retries = 0: SDK KHÔNG tự thử lại. Vòng thử lại nằm ở agent_openai.create_completion (audit AG-03):
+    max_retries = 0: SDK KHÔNG tự thử lại. Vòng thử lại nằm ở agent_openai.create_completion:
     SDK dùng cùng một timeout cho mọi lần thử và không có trần tổng thời gian, nên provider treo từng giữ lượt
     chat tới ~30 phút. Ở đó mỗi lần thử bị kẹp theo thời gian còn lại của lượt (AGENT_TURN_DEADLINE_SECONDS),
     vẫn thử lại 503 / 429 nhiều lần (AGENT_LLM_MAX_RETRIES) cho tier miễn phí của Gemini / OpenRouter.

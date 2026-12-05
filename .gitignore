@@ -122,7 +122,6 @@ celerybeat.pid
 *.sage.py
 
 # Environments
-.vscode/
 .env
 .venv
 env/
@@ -214,4 +213,3 @@ src/frontend/components.json
 
 # img
 src/frontend/packages/image_gt
-

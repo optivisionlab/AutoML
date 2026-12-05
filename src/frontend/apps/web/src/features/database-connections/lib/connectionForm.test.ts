@@ -2,7 +2,10 @@
  * Test logic form "Kết nối database". Ràng buộc chép theo backend database_connections
  * (schemas.py, service.py::_validate_fields).
  *
- * Chạy: npm run test:connections (ở src/frontend). Dùng node:test, không cần thư viện test.
+ * Chạy (ở src/frontend), dùng node:test, không cần thư viện test:
+ *   npx tsc apps/web/src/features/database-connections/lib/connectionForm.test.ts \
+ *     --outDir node_modules/.cache/connections-test --module commonjs --target es2020 --moduleResolution node --esModuleInterop --skipLibCheck --types node
+ *   node --test node_modules/.cache/connections-test/connectionForm.test.js
  */
 import test from "node:test";
 import assert from "node:assert/strict";

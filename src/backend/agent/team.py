@@ -176,7 +176,7 @@ def _named_targets(text: str, columns: list[str]) -> set[str]:
     return chosen
 
 
-# --- Hành động thật: chỉ chạy khi NGƯỜI DÙNG bấm xác nhận (audit AG-01, AG-12) ----------------------
+# --- Hành động thật: chỉ chạy khi NGƯỜI DÙNG bấm xác nhận -------------------------------------------
 # Trước đây code đoán ý người dùng bằng regex từ khoá tiếng Việt / Anh ("tôi không muốn huấn luyện" vẫn lọt,
 # "có nên kích hoạt không?" bị coi là đồng ý). Nay start_training, activate_model và việc BẬT tự kích hoạt chỉ
 # tạo một PendingAction (agent/actions.py); frontend hiện thẻ do code dựng và hành động chỉ chạy khi người dùng
@@ -209,8 +209,8 @@ def _sql_source_tables(sql: str) -> list[str]:
     return list(dict.fromkeys(match.group(1) for match in _SQL_TABLE.finditer(sql or "")))
 
 
-# ---- Giá trị người dùng đã viết rõ trong tin nhắn (benchmark v5-01: B06 tự nâng max_time 5 -> 60 giây; ablation
-# B04 bỏ cột target khỏi danh sách feature người dùng liệt kê, B05 đổi metric accuracy -> r2). Chỉ nhận những gì
+# ---- Giá trị người dùng đã viết rõ trong tin nhắn (agent từng tự nâng max_time 5 -> 60 giây, bỏ cột target
+# khỏi danh sách feature người dùng liệt kê, đổi metric accuracy -> r2). Chỉ nhận những gì
 # đọc chắc chắn; câu mơ hồ thì không khoá gì - khoá sai còn tệ hơn không khoá.
 _TIME_UNIT_SECONDS = {
     "giây": 1, "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
@@ -673,7 +673,7 @@ def normalize_requirements(raw: dict, datasets: list[dict] | None) -> tuple[dict
         value = service.get(flag)
         service[flag] = value is True or str(value).strip().lower() == "true"
     # train_now: người dùng nói rõ CHƯA / KHÔNG train ("chỉ tạo cấu hình, chưa train") thì false; yêu cầu chạy thì
-    # true; không nói thì None (không chặn gì). Benchmark v6-01 G05: "Chưa train" mà vẫn đề nghị huấn luyện.
+    # true; không nói thì None (không chặn gì). Từng gặp: "Chưa train" mà vẫn đề nghị huấn luyện.
     value = service.get("train_now")
     lowered = str(value).strip().lower()
     service["train_now"] = True if value is True or lowered == "true" else (
@@ -726,7 +726,7 @@ class AgentTeam:
         # cùng cấu hình là ra config_id mới). Không xoá khi reset - job có thể đã tồn tại thật.
         self._unresolved_creates: list[dict] = []
         self._turn_unknown_creates: list[str] = []
-        # Dataset SQL Agent nhập trong lượt đang chạy - lượt lỗi thì phải báo lại (audit AG-17).
+        # Dataset SQL Agent nhập trong lượt đang chạy - lượt lỗi thì phải báo lại.
         self._turn_imports: list[str] = []
         # preview_id -> bảng / collection nguồn của lần chạy thử đó (để biết dataset nhập về đến từ bảng nào).
         self._preview_sources: dict[str, list[str]] = {}
@@ -783,7 +783,7 @@ class AgentTeam:
         names = skills_module.get_skill(agent).tools
         if self._training_declined():
             # Người dùng vừa nói rõ CHƯA train: không đưa tool đề nghị huấn luyện cho agent nào trong lượt này
-            # (benchmark v6-01 G05: chốt chặn trong start_training đã từ chối, nhưng LLM vẫn thử gọi).
+            # (chốt chặn trong start_training đã từ chối, nhưng LLM vẫn thử gọi).
             names = [name for name in names if name != "start_training"]
         bound = {
             "ask_prompt_agent": self.ask_prompt_agent,
@@ -966,7 +966,7 @@ class AgentTeam:
 
         self._emit("agent_done", agent=agent, ok=True)
         if not report.strip():
-            # Audit AG-10: sub-agent xong mà không viết gì. Không gọi là lỗi (việc nó làm - config, thẻ xác nhận,
+            # Sub-agent xong mà không viết gì. Không gọi là lỗi (việc nó làm - config, thẻ xác nhận,
             # dataset đã nhập - đã được code chuyển trong các trường đi kèm), nhưng nói rõ để Manager không bịa.
             return {
                 "ok": True, "agent": agent, "empty_report": True,
@@ -1151,7 +1151,7 @@ class AgentTeam:
         """
         import_database_query của SQL Agent, ghi dataset vừa tạo vào Handoff.
 
-        allow_truncated KHÔNG nhận từ LLM (review 2026-11-08): "đồng ý chỉ nhập phần đầu" phải là ý người
+        allow_truncated KHÔNG nhận từ LLM: "đồng ý chỉ nhập phần đầu" phải là ý người
         dùng, mà code không kiểm được LLM có hỏi thật hay không - và backend ghi chú dataset là "đã được
         người dùng đồng ý". Kết quả quá trần thì SQL Agent thêm điều kiện lọc / LIMIT vào câu truy vấn (người
         dùng thấy rõ trong bản xem trước) rồi preview lại.
@@ -1605,7 +1605,7 @@ class AgentTeam:
         ]
         own = [dataset_id] + [str(d.get("dataName") or "") for d in datasets if str(d.get("_id")) == dataset_id]
         # Dataset nhập từ database: người dùng gọi nó bằng tên bảng nguồn, có khi trùng tên một dataset khác đã
-        # upload (benchmark v5 pilot, ca S06: bảng crab_train và dataset crab_train) - tin đó vẫn nói về dataset này.
+        # upload (vd bảng crab_train và dataset crab_train) - tin đó vẫn nói về dataset này.
         own += (self.handoff.imported_datasets.get(dataset_id) or {}).get("source_tables") or []
         return [
             message for message in recent
@@ -1614,7 +1614,7 @@ class AgentTeam:
 
     def start_training(self, api, config_id: str) -> dict:
         """
-        Operation Agent ĐỀ NGHỊ chạy config theo config_id - KHÔNG chạy ngay (audit AG-01).
+        Operation Agent ĐỀ NGHỊ chạy config theo config_id - KHÔNG chạy ngay.
 
         Huấn luyện chiếm worker dùng chung tới max_time (≤ 24 giờ). Code kiểm mọi điều kiện (config đã qua
         validate_config, chưa chạy, không có lệnh tạo trùng chưa rõ kết quả...) rồi tạo thẻ xác nhận; job chỉ
@@ -1671,7 +1671,7 @@ class AgentTeam:
     def predict(self, api, job_id: str, rows: list) -> dict:
         """
         tools.predict, nhưng dòng nào LLM chép lại gần trùng một dòng JSON người dùng đã gửi thì dùng đúng giá trị
-        người dùng gửi (agent/rows.py; benchmark v6-01 G04: chép sai 2/500 giá trị). Sửa ngay trong list `rows` để
+        người dùng gửi (agent/rows.py; từng gặp LLM chép sai 2/500 giá trị). Sửa ngay trong list `rows` để
         bản ghi lời gọi tool cho thấy đúng mẫu đã gửi đi; số giá trị đã sửa ghi vào kết quả.
         """
         corrected = 0
@@ -2101,7 +2101,7 @@ class AgentTeam:
 
     def propose_activation_after_job(self, summary: dict) -> bool:
         """
-        Job xong, ràng buộc chỉ đạt theo điểm cross-validation (audit AG-02): không tự kích hoạt mà đưa thẻ xác
+        Job xong, ràng buộc chỉ đạt theo điểm cross-validation: không tự kích hoạt mà đưa thẻ xác
         nhận kích hoạt cho người dùng (watcher gọi qua ChatSession._on_job_finished). Trả True nếu đã tạo thẻ.
         """
         job_id = summary.get("job_id")
@@ -2145,7 +2145,7 @@ class AgentTeam:
             "currently_active": job.get("activate") == 1,
         }
         if job.get("status") == tools.JOB_SUCCESS:
-            # Audit AG-02: thẻ nói rõ điểm là CV (lạc quan) hay holdout - người dùng quyết định có dữ kiện.
+            # Thẻ nói rõ điểm là CV (lạc quan) hay holdout - người dùng quyết định có dữ kiện.
             card["score_source"] = tools.job_score_source(api, str(job.get("job_id")))
         return card
 

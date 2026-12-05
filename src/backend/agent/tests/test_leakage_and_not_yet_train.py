@@ -1,10 +1,10 @@
 """
-Lỗi tìm thấy ở pilot benchmark hautoml-v6-pilot3 (2026-11-28), khoá hành vi đã sửa.
+Lỗi từng gặp khi chạy agent với LLM thật, khoá hành vi đã sửa.
 
-- G12: người dùng ép dùng mọi cột kể cả GPA (quyết định GradeClass) và StudentID. Agent giữ đúng config người
+- Người dùng ép dùng mọi cột kể cả GPA (quyết định GradeClass) và StudentID. Agent giữ đúng config người
   dùng chốt nhưng không cảnh báo rò rỉ target / cột định danh, và báo điểm như kết quả bình thường. Một nguyên
   nhân: `looks_like_id` không nhận tên kiểu CamelCase (`StudentID`, `PlayerID`), nên config không có cảnh báo.
-- C03/C08 (góp ý phụ): agent hứa "lưu lại mẫu" - việc hệ thống không làm được.
+- Agent hứa "lưu lại mẫu" - việc hệ thống không làm được.
 """
 import json
 
@@ -58,7 +58,7 @@ def test_manager_relays_leakage_warnings_and_does_not_overpromise():
 
 
 def test_job_done_event_repeats_config_warnings(session):
-    """G12_r01 (lần thử 3): cảnh báo có ở lượt chốt config nhưng báo kết quả job lại quên - sự kiện job xong
+    """Cảnh báo có ở lượt chốt config nhưng báo kết quả job lại quên - sự kiện job xong
     phải mang theo cảnh báo của chính config job đó."""
     from agent.tests.test_agent import SUCCESS_JOB
     warning = "Cột 'StudentID' trông như khoá định danh, thường không mang thông tin dự đoán."
@@ -70,10 +70,10 @@ def test_job_done_event_repeats_config_warnings(session):
     assert "StudentID" not in session.pending_events[1]
 
 
-# ---------------------------------------------------------------- hautoml-v6-01 (official, 2026-11-29)
-# - G04_r01: Operation Agent chép lại dòng 500 cột của người dùng sai 2 giá trị (V361 470 -> 487, V362 524 -> 518).
-# - G05_r01 (+ ablation): người dùng dặn "Chưa train" mà vẫn đề nghị huấn luyện (thẻ xác nhận).
-# - A02_r03 (+ F01 low): sample_values sắp theo CHUỖI ("10.0" < "9.0"), LLM đọc 5 giá trị đầu như khoảng giá trị.
+# ---------------------------------------------------------------- dòng dự đoán, khoảng giá trị số, "chưa train"
+# - Operation Agent chép lại dòng 500 cột của người dùng sai 2 giá trị (V361 470 -> 487, V362 524 -> 518).
+# - Người dùng dặn "Chưa train" mà vẫn đề nghị huấn luyện (thẻ xác nhận).
+# - sample_values sắp theo CHUỖI ("10.0" < "9.0"), LLM đọc 5 giá trị đầu như khoảng giá trị.
 
 from agent import rows as rows_module
 

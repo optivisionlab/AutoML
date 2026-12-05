@@ -61,7 +61,7 @@ DEFAULT_TURN_DEADLINE_SECONDS = 600
 
 def turn_deadline_seconds() -> float:
     """
-    AGENT_TURN_DEADLINE_SECONDS (mặc định 600): thời gian tối đa của MỘT lượt chat (audit AG-03). Lượt bình thường
+    AGENT_TURN_DEADLINE_SECONDS (mặc định 600): thời gian tối đa của MỘT lượt chat. Lượt bình thường
     mất vài chục giây; provider treo / lặp thì lượt dừng đúng hạn, nhả phiên và thread thay vì giữ hàng chục phút.
     """
     raw = os.getenv("AGENT_TURN_DEADLINE_SECONDS", "").strip()
@@ -76,7 +76,7 @@ def _full_turns() -> int:
     """
     Số lượt TRƯỚC lượt hiện tại giữ ĐỦ các bước tool trong lịch sử của Manager
     (AGENT_HISTORY_FULL_TURNS, mặc định 4). Lượt cũ hơn chỉ giữ câu của người
-    dùng và câu trả lời cuối. Benchmark chỉ có kịch bản 1-2 lượt nên không đổi.
+    dùng và câu trả lời cuối.
     """
     raw = os.getenv("AGENT_HISTORY_FULL_TURNS", "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else 4
@@ -219,7 +219,7 @@ class ChatSession:
         self._pending_lock = threading.Lock()
         # turn_id của lượt đang chạy (None khi rảnh) - /agent/events báo trong `hello`.
         self.current_turn_id: str | None = None
-        # Hạn của lượt đang chạy (time.monotonic) và cờ "người dùng bấm Dừng" (audit AG-03). Cờ chỉ xoá khi lượt
+        # Hạn của lượt đang chạy (time.monotonic) và cờ "người dùng bấm Dừng". Cờ chỉ xoá khi lượt
         # KẾT THÚC: bấm Dừng lúc lượt còn xếp hàng thì lượt đó dừng ngay ở bước đầu.
         self._turn_deadline: float | None = None
         self.cancel_requested = threading.Event()
@@ -387,7 +387,7 @@ class ChatSession:
                     else "KHÔNG đạt ràng buộc người dùng đặt ra"
                 )
                 if verification["passed"] and summary.get("score_source") != "holdout":
-                    # Audit AG-02: "đạt" theo điểm CV không phải cam kết hiệu năng thật.
+                    # "Đạt" theo điểm CV không phải cam kết hiệu năng thật.
                     judged += (
                         " - nhưng THEO ĐIỂM CROSS-VALIDATION trên chính dữ liệu dùng để chọn model, có thể lạc quan; "
                         "đừng nói như cam kết hiệu năng thật"
@@ -409,7 +409,7 @@ class ChatSession:
                 if activation.get("needs_confirmation") and self.team.propose_activation_after_job(summary):
                     activated += " Đã hiện thẻ xác nhận KÍCH HOẠT cho người dùng - họ bấm thì model mới được bật."
             source = f" Nguồn điểm: {summary.get('score_note')}" if summary.get("score_note") else ""
-            # Cảnh báo của chính config job này (vd cột định danh người dùng ép giữ): pilot v6 G12 cho thấy Manager
+            # Cảnh báo của chính config job này (vd cột định danh người dùng ép giữ): Manager từng
             # nêu ở lượt chốt config rồi quên khi báo kết quả - nhắc lại ngay trong sự kiện.
             handoff = self.team.handoff
             config_warnings = (handoff.configs.get(handoff.jobs.get(job_id)) or {}).get("warnings") or []

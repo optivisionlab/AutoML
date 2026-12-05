@@ -136,7 +136,7 @@ export function useAgentSession(token: string, userKey: string) {
   const [restoring, setRestoring] = useState(false);
   const [liveTrace, setLiveTrace] = useState<TurnTrace | null>(null);
   const [jobs, setJobs] = useState<Record<string, JobView>>({});
-  // Thẻ xác nhận hành động thật (huấn luyện, bật / tắt model, bật tự kích hoạt) - audit AG-01.
+  // Thẻ xác nhận hành động thật (huấn luyện, bật / tắt model, bật tự kích hoạt).
   const [pendingActions, setPendingActions] = useState<Record<string, PendingActionView>>({});
   const actionsRef = useRef(pendingActions);
   actionsRef.current = pendingActions;
@@ -152,7 +152,7 @@ export function useAgentSession(token: string, userKey: string) {
   const [probeEvents, setProbeEvents] = useState(false);
   // Đang chờ /agent/reset (xem reset): tính vào busy.
   const [resetting, setResetting] = useState(false);
-  // Đã bấm Dừng, chờ lượt kết thúc (audit AG-03).
+  // Đã bấm Dừng, chờ lượt kết thúc.
   const [stopping, setStopping] = useState(false);
   const resettingRef = useRef(false);
 

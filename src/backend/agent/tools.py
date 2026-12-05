@@ -72,7 +72,7 @@ def _call(method, *args, retry_on: tuple = _TRANSIENT_STATUS, **kwargs):
     Gọi một method của client, tự thử lại khi backend lỗi tạm thời.
 
     Thử lại ở đây thay vì để LLM tự gọi lại: LLM hay bỏ cuộc ngay lần lỗi đầu
-    (benchmark v4-02 nhóm E chỉ phục hồi được 6/20 lượt) hoặc ngược lại gọi lại
+    (khi thử nghiệm chỉ phục hồi được 6/20 lượt) hoặc ngược lại gọi lại
     liên tục. Hết lượt thử thì raise ApiError như cũ để tool trả _failure.
     """
     for delay in _RETRY_DELAYS:
@@ -230,7 +230,7 @@ def _summarize_columns(names: list, by_type: dict, rows: list, problem_type: str
         target_for = [kind for kind in PROBLEM_TYPES if (by_type.get(kind) or {}).get(name)]
 
         # Cột số: mẫu và khoảng giá trị theo GIÁ TRỊ SỐ. Trước đây mẫu sắp theo chuỗi ("10.0" < "9.0") nên LLM đọc
-        # 5 mẫu đầu như khoảng giá trị và báo sai (benchmark v6-01: A02 "Mg 0-2.4", F01 "Age 10-14").
+        # 5 mẫu đầu như khoảng giá trị và báo sai (vd "Mg 0-2.4", "Age 10-14").
         numbers = [v for v in present if isinstance(v, (int, float)) and not isinstance(v, bool)]
         numeric = bool(present) and len(numbers) == len(present)
         if numeric:
@@ -464,7 +464,7 @@ def _job_brief(job: dict) -> dict:
 
 
 # Số job tối đa trả về một lần. Không giới hạn thì kết quả lớn dần theo lịch sử
-# tài khoản: benchmark v4-02 đo được 2 job (585 ký tự) lên 131 job (32k ký tự,
+# tài khoản: đo được từ 2 job (585 ký tự) lên 131 job (32k ký tự,
 # ~10k token) cho CÙNG một lời gọi - chi phí tăng mà câu hỏi không đổi.
 DEFAULT_JOB_LIMIT = 20
 MAX_JOB_LIMIT = 50
@@ -560,7 +560,7 @@ SCORE_SOURCES = ("holdout", "cv")
 
 def job_score_source(client: HAutoMLClient, job_id: str) -> str | None:
     """
-    Điểm của job đo trên đâu (audit AG-02): "holdout" (tập kiểm tra tách riêng, dataset > 10.000 dòng) hay
+    Điểm của job đo trên đâu: "holdout" (tập kiểm tra tách riêng, dataset > 10.000 dòng) hay
     "cv" (cross-validation trên CHÍNH dữ liệu dùng để chọn model - lạc quan); None = không rõ (job cũ chưa
     ghi, hay không đọc được pipeline). Gọi SAU khi find_own_job đã xác nhận job là của người dùng.
     """
@@ -581,7 +581,7 @@ PIPELINE_PHASES = ("queued", "running", "succeeded", "failed", "cancelled", "ski
 def job_pipeline_phase(client: HAutoMLClient, job_id: str) -> str | None:
     """
     Trạng thái pipeline của job (queued / running / succeeded / failed / cancelled) - MỘT request nhẹ, thay cho lật
-    toàn bộ danh sách job ở mỗi lần watcher hỏi (audit AG-05). None = không đọc được (lỗi, backend cũ) - người gọi
+    toàn bộ danh sách job ở mỗi lần watcher hỏi. None = không đọc được (lỗi, backend cũ) - người gọi
     phải quay về đọc bản ghi job. Không thử lại ở đây: lần đọc bản ghi đầy đủ ngay sau đó đã tự thử lại.
     Chỉ gọi cho job đã được find_own_job xác nhận là của người dùng (admin đọc được pipeline của mọi job).
     """
@@ -603,7 +603,7 @@ SCORE_SOURCE_NOTES = {
 }
 # Engine chấm chuỗi thời gian bằng TimeSeriesSplit trên đặc trưng trễ lấy từ giá trị THẬT (y.shift): điểm là sai số
 # dự báo MỘT bước. Dự báo nhiều bước tới chạy đệ quy trên chính dự báo của model, sai số thường lớn hơn và engine
-# không đo (benchmark v5-01, ca T04: agent khẳng định ràng buộc RMSE cho 96 giờ tới đã đạt từ điểm CV này).
+# không đo (agent từng khẳng định ràng buộc RMSE cho 96 giờ tới đã đạt chỉ từ điểm CV này).
 FORECAST_SCORE_NOTE = (
     "Điểm của job chuỗi thời gian là sai số dự báo MỘT bước (cross-validation TimeSeriesSplit, giá trị trễ là giá "
     "trị thật). Dự báo nhiều bước tới (vd 96 giờ) đệ quy trên chính dự báo nên sai số thường LỚN hơn, và hệ thống "

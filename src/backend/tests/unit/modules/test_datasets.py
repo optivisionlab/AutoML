@@ -335,7 +335,7 @@ class TestDatasetServiceLogic(unittest.IsolatedAsyncioTestCase):
         self.assertListEqual(list(df_read.columns), ["x", "y"])
 
     def test_xlsx_zip_bomb_is_rejected_before_pandas_reads_it(self):
-        # Review 2026-11-08: vài MB nén giải ra hàng GB XML -> tiến trình API hết RAM khi pd.read_excel.
+        # Vài MB nén giải ra hàng GB XML -> tiến trình API hết RAM khi pd.read_excel.
         import zipfile
         bomb = io.BytesIO()
         with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as archive:

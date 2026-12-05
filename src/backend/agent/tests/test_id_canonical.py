@@ -1,10 +1,10 @@
 """
 LLM chép sai ID 24 ký tự hex khi viết lại vào văn bản (rơi / thừa / sai một ký tự).
 
-Gặp trong benchmark (2/430 lượt, đều do Agent Manager, đều rơi chữ "e" trong "...085e1..."):
-- B03_r03: Manager giao việc với "6b085148e6a07f17f740902" thay cho "6b085e148e6a07f17f740902"; Data Agent
+Đã gặp khi chạy thật (hiếm, đều do Agent Manager, đều rơi chữ "e" trong "...085e1..."):
+- Manager giao việc với "6b085148e6a07f17f740902" thay cho "6b085e148e6a07f17f740902"; Data Agent
   nhận lỗi 400 rồi tự tìm ra ID đúng, và Manager báo người dùng rằng ID CỦA HỌ thiếu một chữ.
-- D05_r01: câu trả lời cuối ghi job "6b085158e6a07f17f740908" thay cho "6b085e158e6a07f17f740908".
+- Câu trả lời cuối ghi job "6b085158e6a07f17f740908" thay cho "6b085e158e6a07f17f740908".
 
 Code chuẩn hoá ID (không gọi LLM): chuỗi giống ID không khớp ID thật nào của người dùng nhưng gần duy nhất
 một ID thật (khoảng cách sửa nhỏ nhất, không hoà) thì thay bằng ID thật; mơ hồ hay quá xa thì để nguyên.
@@ -19,8 +19,8 @@ from agent.tests.test_agent import Backend
 
 DS = ["6b085e148e6a07f17f740902", "6b085e148e6a07f17f740903", "6b085e148e6a07f17f740904"]
 JOBS = ["6b085e158e6a07f17f740908", "6b085e1f8e6a07f17f740909"]
-TYPO_DS = "6b085148e6a07f17f740902"     # B03_r03: rơi chữ e
-TYPO_JOB = "6b085158e6a07f17f740908"    # D05_r01: rơi chữ e
+TYPO_DS = "6b085148e6a07f17f740902"     # rơi chữ e
+TYPO_JOB = "6b085158e6a07f17f740908"    # rơi chữ e
 
 
 @pytest.fixture(autouse=True)

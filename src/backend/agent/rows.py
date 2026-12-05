@@ -1,7 +1,7 @@
 """
 Khôi phục dòng dữ liệu mà người dùng đã gửi nguyên văn khi LLM chép lại sai vào lời gọi predict.
 
-Benchmark hautoml-v6-01 (G04_r01): người dùng gửi một dòng 500 cột, Operation Agent chép lại sai 2 giá trị
+Ví dụ đã gặp: người dùng gửi một dòng 500 cột, Operation Agent chép lại sai 2 giá trị
 (V361 470 -> 487, V362 524 -> 518) nên mô hình dự đoán trên một mẫu người dùng không đưa. Như `ids.py`, hàm ở đây
 sửa tất định, không gọi LLM: một dòng LLM gửi mà gần như trùng (>= MIN_SHARE số cột bằng nhau) với DUY NHẤT một
 dòng JSON trong tin nhắn người dùng thì lấy lại đúng giá trị của dòng đó. Dòng khác hẳn (người dùng nhờ soạn mẫu

@@ -64,7 +64,7 @@ agent/
 │   ├── agent-manager/ │ prompt-agent/ │ data-agent/ │ model-agent/ │ operation-agent/
 │   └── <tên>/SKILL.md + references/ + scripts/
 ├── requirements.txt   ← thư viện riêng của agent
-└── Dockerfile         ← service hautoml_agent trong docker-compose.yaml
+└── Dockerfile         ← service hautoml-agent trong src/backend/deploy/docker-compose.yml
 ```
 
 `skills/<tên>/SKILL.md` của mỗi agent: phần thân là system prompt của agent
@@ -183,7 +183,7 @@ Hai lưu ý:
 - Biến đã `export` ngoài shell **thắng** giá trị trong `.env` (`load_dotenv()`
   mặc định không ghi đè). Sửa `.env` mà không thấy tác dụng thì kiểm tra
   `echo $LLM_MODEL` xem có biến cũ còn sót không.
-- `src/backend/.env` cũng được `docker-compose.yaml` nạp vào container backend,
+- `src/backend/.env` cũng được `src/backend/deploy/docker-compose.yml` nạp vào container backend,
   nên key LLM sẽ có mặt trong đó. Chạy cục bộ thì không sao, nhưng đừng dùng
   file này cho môi trường production dùng chung.
 
@@ -195,35 +195,47 @@ hoặc [ai.google.dev](https://ai.google.dev/gemini-api/docs/models). Nếu gặ
 
 ### Cách chính - cùng cả hệ thống bằng Docker
 
-Docker Compose cần hỗ trợ `include`. File ở thư mục gốc dùng lại stack API v1
-trong `src/backend/deploy/docker-compose.yml`: backend + training consumer,
-MongoDB, MinIO, Kafka và MQTT. Frontend được build từ workspace `apps/web`.
-Các biến kết nối của stack backend được nạp từ `src/backend/.env` để mật khẩu
-MinIO/MQTT khớp với backend. Gradio là tuỳ chọn (`--profile demo`).
+Agent là service `hautoml-agent` (container `hautoml_agent`, cổng 9500) trong
+`src/backend/deploy/docker-compose.yml`, cùng backend + training consumer,
+MongoDB, MinIO, Kafka và MQTT trên mạng `hautoml_net`:
 
 ```bash
-docker compose up -d --build        # ở thư mục gốc repo
+# ở thư mục gốc repo
+docker network create hautoml_net        # một lần: compose khai mạng này là external
+docker compose --env-file src/backend/.env -f src/backend/deploy/docker-compose.yml \
+  up -d --build mongo minio kafka mqtt hautoml-service hautoml-consumer hautoml-agent
 ```
 
-Service `hautoml_agent` chạy agent server ở cổng 9500, gọi backend qua
-`HAUTOML_BASE_URL`. Agent dùng API v1 (`/api/v1/...`, chạy bằng
-`src/backend/deploy/docker-compose.yml`, cổng 9999) - image cũ
-`optivisionlab/hautoml:v2.2` ở cổng 9996 KHÔNG còn tương thích. Mở http://localhost:3000, đăng nhập, chọn
-**Agent AI** ở thanh bên trái (trang `/agent`). Trang chỉ dùng được khi đã đăng nhập: agent thao tác bằng
-token của chính phiên web đó.
+- Image agent build từ context `src/backend` (`agent/Dockerfile`) và tự chứa
+  code agent + danh mục model `assets/classification.yml` / `regression.yml` /
+  `time_series.yml` mà tool `list_models` đọc - không cần mount gì. Build tay:
+  `docker build -f src/backend/agent/Dockerfile src/backend`.
+- Agent nhận biến từ `src/backend/.env` (`env_file`); compose ghi đè
+  `HAUTOML_BASE_URL=http://hautoml-service:9999` vì trong mạng compose backend
+  không ở `localhost`.
+- `--env-file`: broker MQTT lấy `MQTT_USERNAME` / `MQTT_PASSWORD` lúc compose
+  nội suy; thiếu cờ này broker dùng mật khẩu mặc định, lệch với backend.
+- Container backend luôn nghe cổng 9999 (compose map `9999:9999`), nên
+  `BACKEND_PORT` trong `.env` phải là 9999 khi chạy bằng Docker.
 
-URL mặc định khi chạy Docker: frontend `http://localhost:3000`, backend
-`http://localhost:9999`, agent `http://localhost:9500`. Khi mở web từ máy khác,
-đặt `NEXT_PUBLIC_BASE_API`, `NEXT_PUBLIC_AGENT_API`, `NEXTAUTH_URL` theo địa chỉ
-mà trình duyệt truy cập được trước khi chạy Compose; đặt `AGENT_CORS_ORIGINS`
-trong `src/backend/.env` tương ứng với website đó. NextAuth trong container dùng `INTERNAL_API_URL` để đăng nhập và làm
+Agent dùng API v1 (`/api/v1/...`) - image cũ `optivisionlab/hautoml:v2.2` ở cổng
+9996 KHÔNG còn tương thích. Frontend (`src/frontend`) chạy riêng; mở web, đăng
+nhập, chọn **Agent AI** ở thanh bên trái (trang `/agent`). Trang chỉ dùng được
+khi đã đăng nhập: agent thao tác bằng token của chính phiên web đó.
+
+URL mặc định: frontend `http://localhost:3000`, backend `http://localhost:9999`,
+agent `http://localhost:9500`. Khi mở web từ máy khác, đặt `NEXT_PUBLIC_BASE_API`,
+`NEXT_PUBLIC_AGENT_API`, `NEXTAUTH_URL` của frontend theo địa chỉ mà trình duyệt
+truy cập được; đặt `AGENT_CORS_ORIGINS` trong `src/backend/.env` tương ứng với
+website đó. NextAuth trong container dùng `INTERNAL_API_URL` để đăng nhập và làm
 mới token; phiên web tự kiểm tra token mỗi 60 giây để watcher tiếp tục chạy.
 
-Code agent được mount vào container, sửa xong chỉ cần:
+Sửa code hoặc `.env` thì build / tạo lại riêng container agent (`restart` không
+nạp lại `.env`):
 
 ```bash
-docker compose restart hautoml_agent     # sửa code
-docker compose up -d hautoml_agent       # sửa .env (restart không nạp lại .env)
+docker compose --env-file src/backend/.env -f src/backend/deploy/docker-compose.yml \
+  up -d --build --no-deps hautoml-agent
 ```
 
 ### Chat ở terminal - không cần frontend
@@ -385,7 +397,7 @@ Mọi lượt chat chạy trong thread (`asyncio.to_thread`), không chạy th�
 event loop - một lượt gọi LLM hàng chục lần, chạy trong loop là mọi request
 khác (kể cả SSE) đứng chờ.
 
-### Hạn mức và chốt an toàn (review bảo mật 2026-11-08, Codex + Claude)
+### Hạn mức và chốt an toàn
 
 | Chốt | Giá trị |
 |---|---|
@@ -397,7 +409,7 @@ khác (kể cả SSE) đứng chờ.
 | Hành động thật cần người dùng BẤM XÁC NHẬN | huấn luyện, bật / tắt model, bật (hay nới điều kiện) tự kích hoạt - xem dưới. Cột mục tiêu khi có nhiều ứng viên vẫn phải do người dùng nói ra. Dữ liệu (tên cột, ô, lỗi job) chỉ là dữ liệu - ngữ cảnh của sub-agent nằm ở tin user, không ở system prompt |
 | Context LLM | mỗi kết quả tool ≤ 40.000 ký tự; ô dữ liệu ≤ 200 ký tự; ≤ 8 tool / bước; lượt cũ ≤ 30, mỗi tin cũ ≤ 2.000 ký tự; sự kiện job ≤ 8.000 ký tự; provider không trả `usage` thì ước lượng token để trần lượt vẫn có hiệu lực |
 
-**Xác nhận có cấu trúc (audit AG-01, thay cho chốt ý định bằng regex từ khoá).** `start_training`,
+**Xác nhận có cấu trúc (thay cho chốt ý định bằng regex từ khoá).** `start_training`,
 `activate_model` và `set_auto_activate(enabled=true)` không làm gì trên backend: code kiểm mọi điều kiện rồi tạo
 một `PendingAction` (`agent/actions.py`) và phát `action_pending` - frontend hiện thẻ dựng từ `summary` do CODE
 viết (dataset, target, metric, job, điểm, điều kiện...), không phải chữ LLM. Hành động chỉ chạy khi người dùng
@@ -409,17 +421,17 @@ cầu có ý kích hoạt (mặc định KHÔNG tự kích hoạt); cấu hình 
 an toàn vẫn làm ngay: huỷ tự kích hoạt, siết điều kiện của lời hứa đang chờ. `agent.chat` hỏi xác nhận ngay trong
 terminal; `agent.cli` (một lượt) không thực thi thẻ nào.
 
-**Tự kích hoạt và nguồn điểm (audit AG-02).** Khi job xong, watcher đọc `select_best.output.score_source` trong
+**Tự kích hoạt và nguồn điểm.** Khi job xong, watcher đọc `select_best.output.score_source` trong
 pipeline (`GET /inference/jobs/{id}`): `holdout` (dataset > 10.000 dòng có tập kiểm tra riêng), `cv` (điểm
 cross-validation trên chính dữ liệu dùng để chọn model - lạc quan), hoặc không rõ. Lời hứa CÓ điều kiện chỉ tự kích
 hoạt khi các điều kiện đạt trên điểm `holdout`; đạt theo điểm `cv` / không rõ thì không tự kích hoạt mà hiện thẻ
 xác nhận kích hoạt (kèm cảnh báo) cho người dùng quyết. Lời hứa không điều kiện ("train xong kích hoạt luôn") không
 phụ thuộc nguồn điểm. Sự kiện job xong và `get_job_info` luôn kèm `score_source` / `score_note`.
 
-**Hạn lượt và nút Dừng (audit AG-03).** Mỗi lượt có hạn `AGENT_TURN_DEADLINE_SECONDS`; mỗi lần gọi LLM bị kẹp theo
+**Hạn lượt và nút Dừng.** Mỗi lượt có hạn `AGENT_TURN_DEADLINE_SECONDS`; mỗi lần gọi LLM bị kẹp theo
 thời gian còn lại, thử lại lỗi tạm thời trong hạn đó. `POST /agent/cancel` dừng lượt ở ranh giới bước kế tiếp.
 
-**Watcher (audit AG-05, AG-16).** Lần hỏi thường chỉ đọc pipeline của job (`GET /inference/jobs/{id}`, một
+**Watcher.** Lần hỏi thường chỉ đọc pipeline của job (`GET /inference/jobs/{id}`, một
 request); danh sách job đầy đủ chỉ đọc lúc đầu, khi pipeline báo kết thúc / không đọc được, và mỗi
 `FULL_CHECK_EVERY` lần (huỷ job không cập nhật `pipeline.status`, chỉ bản ghi job). Endpoint pipeline cho admin
 đọc job của người khác nên chỉ gọi cho job đã được xác nhận là của người dùng. Hạn theo dõi tính từ lúc job rời
