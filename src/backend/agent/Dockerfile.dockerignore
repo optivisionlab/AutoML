@@ -5,6 +5,8 @@
 !assets/classification.yml
 !assets/regression.yml
 !assets/time_series.yml
+# Image deploy không cần.
+agent/tests
 **/__pycache__
 **/*.pyc
 **/.pytest_cache
