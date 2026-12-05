@@ -112,7 +112,7 @@ export type DatasetFormPayload = {
 };
 
 // Database Connector (4.5, 4.6, 4.7)
-export interface DatabaseConnection {
+export interface DatasetConnection {
   db_type:
     | "postgres"
     | "postgresql"
@@ -141,7 +141,7 @@ export interface DatabaseConnection {
   extra_params?: Record<string, unknown>;
 }
 
-export type ConnectDBPayload = DatabaseConnection;
+export type ConnectDBPayload = DatasetConnection;
 
 export interface DatabaseConnectData {
   tables: string[];
@@ -152,7 +152,7 @@ export type ConnectDBResponse = BaseResponse<DatabaseConnectData> & {
 };
 
 // 4.6 Database Table Info & Preview
-export interface TableInfoRequest extends DatabaseConnection {
+export interface TableInfoRequest extends DatasetConnection {
   table_name: string;
   limit?: number;
 }
@@ -172,7 +172,7 @@ export interface TableInfoData {
 export type TableInfoResponse = BaseResponse<TableInfoData>;
 
 // 4.7 Database Table Import
-export interface ImportDatabaseTablePayload extends DatabaseConnection {
+export interface ImportDatabaseTablePayload extends DatasetConnection {
   table_name: string;
   data_name: string;
   description?: string | null;
