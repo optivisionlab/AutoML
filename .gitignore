@@ -215,10 +215,3 @@ src/frontend/components.json
 # img
 src/frontend/packages/image_gt
 
-# File kết quả benchmark
-benchmark_artifacts/ 
-
-# benchmark: bài báo và tài liệu nháp (không commit)
-paper/
-docs/agent-system-overview
-paper_src
