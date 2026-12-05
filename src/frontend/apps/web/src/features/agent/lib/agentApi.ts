@@ -1,6 +1,13 @@
+import { getPublicEnv } from "@/core/config/publicEnv";
+
 import type { AgentEvent, HealthInfo } from "./events";
 
-export const AGENT_API = process.env.NEXT_PUBLIC_AGENT_API || "http://localhost:9500";
+/**
+ * Địa chỉ agent server, đọc LÚC GỌI như NEXT_PUBLIC_BASE_API: image frontend build một lần rồi chạy ở nhiều nơi,
+ * NEXT_PUBLIC_AGENT_API lấy từ biến môi trường của container (layout.tsx tiêm window.__HAUTOML_ENV__).
+ * Đọc thẳng process.env thì Next.js chốt cứng giá trị lúc build -> trên server trình duyệt gọi localhost của chính nó.
+ */
+export const agentApiUrl = (): string => getPublicEnv("NEXT_PUBLIC_AGENT_API", "http://localhost:9500");
 
 // Giới hạn này cũng được server (agent/uploads.py) áp lại. Kiểm tra ở đây chỉ
 // để báo lỗi NGAY, không phải chờ tải lên xong mới biết - chốt thật nằm ở server.
@@ -66,7 +73,7 @@ export function uploadWithProgress(
 ): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${AGENT_API}/agent/upload`);
+    xhr.open("POST", `${agentApiUrl()}/agent/upload`);
     xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
@@ -87,7 +94,7 @@ export function uploadWithProgress(
 
 /** POST JSON. Token luôn nằm trong body, không bao giờ trên URL (URL hay bị ghi log). */
 export function postJson(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
-  return fetch(`${AGENT_API}${path}`, {
+  return fetch(`${agentApiUrl()}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -96,7 +103,7 @@ export function postJson(path: string, body: unknown, signal?: AbortSignal): Pro
 }
 
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthInfo> {
-  const res = await fetch(`${AGENT_API}/health`, { signal, cache: "no-store" });
+  const res = await fetch(`${agentApiUrl()}/health`, { signal, cache: "no-store" });
   if (!res.ok) throw new AgentHttpError(res.status, `HTTP ${res.status}`);
   return res.json();
 }
