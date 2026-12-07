@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AgentHttpError,
   defaultDatasetName,
@@ -22,7 +22,11 @@ import {
 } from "../lib/eventAdapter";
 import { OrphanTurns, isTurnEnd, turnEnd } from "../lib/orphanTurns";
 import { applyActionEvent, reconcileActions, type PendingActionView } from "../lib/actions";
+import { loadChat, prepareRestored, restoredNotice, saveChat } from "../lib/chatStorage";
 import type { AgentEvent, ChatReply, HealthInfo, UploadedDataset } from "../lib/events";
+
+// useLayoutEffect chỉ chạy được ở trình duyệt; khi render phía server thì dùng useEffect (tránh cảnh báo SSR).
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 // Cùng danh sách PROBLEM_TYPES của agent (src/backend/src/modules/agent/engine/tools.py).
 export const PROBLEM_TYPES = ["classification", "regression", "time_series"] as const;
@@ -45,6 +49,7 @@ export interface AgentError {
   detail?: string;
 }
 
+// Được lưu vào sessionStorage (lib/chatStorage.ts): đổi cấu trúc thì tăng VERSION và sửa isValidChatItem ở đó.
 export type ChatItem =
   | { id: number; kind: "user"; at: number; text: string }
   | { id: number; kind: "agent"; at: number; text: string; trace: TurnTrace; agents: string[] }
@@ -125,9 +130,9 @@ function writeStoredSession(userKey: string, sessionId: string | null) {
  * Toàn bộ trạng thái một phiên chat với agent. Giao diện chỉ đọc state và gọi
  * action - không tự gọi API agent hay đọc SSE.
  *
- * Tin nhắn chỉ nằm trong bộ nhớ trang: tải lại trang thì nối lại được phiên
- * (agent vẫn nhớ ngữ cảnh, job vẫn được theo dõi) nhưng không hiện lại được
- * tin nhắn cũ - agent server không có API lấy lịch sử.
+ * Tin nhắn hiển thị được lưu trong sessionStorage của tab (lib/chatStorage.ts): tải lại
+ * trang thì hiện lại chat và nối lại phiên (agent vẫn nhớ ngữ cảnh, job vẫn được theo dõi).
+ * Đóng tab là hết - agent server không có API lấy lịch sử.
  */
 export function useAgentSession(token: string, userKey: string) {
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -402,6 +407,52 @@ export function useAgentSession(token: string, userKey: string) {
     [announce, push, showTurnEnd, updateItem],
   );
 
+  // Hiển thị chat sống qua reload (lib/chatStorage.ts, sessionStorage của tab). Nạp trong layout effect: chạy
+  // TRƯỚC lần vẽ đầu (không nháy màn hình chào) và trước mọi effect thường - kể cả effect nối lại phiên bên dưới,
+  // nên thông báo "đã nối lại phiên" và sự kiện phát lại (chạy im lặng) nằm sau các tin cũ.
+  const skipNextSave = useRef(false);
+  // Tab đã có bản lưu chat (kể cả rỗng sau "Cuộc trò chuyện mới"): effect nối lại phiên không chèn thông báo
+  // "tin cũ không hiện lại được" - thông báo đó chỉ còn đúng khi storage không dùng được.
+  const chatRestored = useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    const saved = loadChat<ChatItem, JobView, ActiveDataset>(userKey, readStoredSession(userKey));
+    chatRestored.current = saved !== null;
+    if (!saved) return;
+    const restored = prepareRestored(saved.items, saved.jobs, saved.pendingTurns);
+    if (restored.items.length) {
+      nextId.current = Math.max(nextId.current, restored.nextId);
+      // Job đã có KẾT QUẢ: job_done tới sau không chèn thẻ thứ hai.
+      restored.reportedJobIds.forEach((jobId) => finishedJobs.current.add(jobId));
+      // Lượt bị đứt luồng đang chờ: đăng ký lại để turn_done (phát lại hoặc tới sau) hiện câu trả lời
+      // ngay dưới item của nó, thay vì item hứa "câu trả lời sẽ hiện ở đây" mà không bao giờ tới.
+      for (const turn of restored.pendingTurns) orphans.current.add(turn.turnId, turn.itemId, turn.confirmed);
+      if (restored.pendingTurns.length) setProbeEvents(true);
+      setItems(restored.items);
+      setJobs(saved.jobs);
+    }
+    const dataset = saved.activeDataset;
+    if (dataset) {
+      setActiveDataset({ ...dataset, problemType: isProblemType(dataset.problemType) ? dataset.problemType : undefined });
+    }
+    // Lần ghi cùng đợt với bước nạp còn thấy state rỗng ban đầu - bỏ qua, lần render sau mới ghi.
+    if (restored.items.length || dataset) skipNextSave.current = true;
+  }, [userKey]);
+
+  useEffect(() => {
+    if (skipNextSave.current) {
+      skipNextSave.current = false;
+      return;
+    }
+    // Đang nối lại phiên thì state sessionId còn null: dùng session_id đã lưu của tab để bản ghi khớp phiên.
+    saveChat(userKey, {
+      sessionId: sessionId ?? readStoredSession(userKey),
+      items,
+      jobs,
+      pendingTurns: orphans.current.pending(),
+      activeDataset,
+    });
+  }, [items, jobs, sessionId, userKey, activeDataset]);
+
   // session_id theo tab: lưu mỗi khi đổi để tải lại trang còn nối lại được.
   useEffect(() => {
     if (sessionId) writeStoredSession(userKey, sessionId);
@@ -469,13 +520,16 @@ export function useAgentSession(token: string, userKey: string) {
         // Báo rõ thay vì im lặng: server khởi động lại / dọn phiên thì job đang theo dõi và lời hứa
         // "train xong tự kích hoạt" cũng mất theo (chỉ nằm trong RAM của agent server).
         markSessionLost();
+        // Lượt đang chờ khôi phục từ bản lưu không bao giờ có kết quả nữa: báo ngay dưới item của nó.
+        dropOrphans(true);
         return;
       }
       // Kể cả khi chưa tới được server: dùng tiếp session_id đã lưu. Server thật sự mất
       // phiên thì lượt chat sau nhận session_id mới và adoptSession báo cho người dùng.
       adoptSession(stored);
       if (outcome === "restored") {
-        push({ kind: "restored", jobIds: [...replayed] });
+        const notice = restoredNotice(chatRestored.current, [...replayed]);
+        if (notice) push(notice);
         setProbeEvents(true);
       } else {
         unreplayed.current = true;
@@ -488,7 +542,7 @@ export function useAgentSession(token: string, userKey: string) {
       controller.abort();
       setRestoring(false);
     };
-  }, [adoptSession, adoptRunningTurn, ingest, markSessionLost, push, userKey]);
+  }, [adoptSession, adoptRunningTurn, dropOrphans, ingest, markSessionLost, push, userKey]);
 
   // Trạng thái agent server. Upload vẫn chạy được khi LLM chưa cấu hình.
   useEffect(() => {

@@ -62,6 +62,11 @@ export class OrphanTurns {
     return { itemId: orphan.itemId };
   }
 
+  /** Các lượt đang chờ (để lưu cùng chat - reload vẫn nhận được kết quả, xem lib/chatStorage.ts). */
+  pending(): { turnId: string; itemId?: number; confirmed: boolean }[] {
+    return [...this.turns.entries()].map(([turnId, orphan]) => ({ turnId, itemId: orphan.itemId, confirmed: orphan.confirmed }));
+  }
+
   add(turnId: string, itemId: number | undefined, confirmed: boolean, now = Date.now()): void {
     this.turns.set(turnId, { since: now, itemId, confirmed });
   }

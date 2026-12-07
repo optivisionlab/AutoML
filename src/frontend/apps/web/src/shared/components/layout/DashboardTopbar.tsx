@@ -5,6 +5,7 @@ import Image from "next/image";
 import { brandAssets } from "@automl/assets/brand";
 import { useEffect } from "react";
 import { signOut, useSession } from "next-auth/react";
+import { clearAgentTabStorage } from "@/features/agent/lib/chatStorage";
 import {
   ChevronDown,
   LayoutDashboard,
@@ -209,7 +210,11 @@ export default function DashboardTopbar({
               <DropdownMenuSeparator className="my-1.5" />
 
               <DropdownMenuItem
-                onClick={() => signOut()}
+                onClick={() => {
+                  // Xoá chat agent còn trong tab (sessionStorage) để máy dùng chung không còn lại nội dung hội thoại.
+                  clearAgentTabStorage();
+                  signOut();
+                }}
                 className="cursor-pointer rounded-xl px-2.5 py-2 text-xs font-bold text-red-600 focus:text-red-600 focus:bg-red-50 dark:focus:bg-red-950/20"
               >
                 <LogOut className="mr-2 h-4 w-4" />
