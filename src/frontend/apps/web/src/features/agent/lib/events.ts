@@ -1,6 +1,6 @@
 /**
- * Sự kiện agent server đẩy qua SSE - khớp với src/backend/agent (events.py,
- * team.py, agent_openai.py, watcher.py, server.py). Mọi sự kiện từ EventBus đều
+ * Sự kiện agent server đẩy qua SSE - khớp với src/backend/src/modules/agent (engine/events.py,
+ * engine/team.py, engine/agent_openai.py, jobs/watcher.py, router.py). Mọi sự kiện từ EventBus đều
  * có seq/type/time/agent; các trường còn lại tuỳ loại.
  */
 
@@ -48,7 +48,7 @@ export interface Activation {
   endpoint_url?: string;
 }
 
-/** Payload `reply` của /agent/chat/stream (ChatResponse ở server.py). */
+/** Payload `reply` của /agent/chat/stream (ChatResponse ở schemas.py). */
 export interface ChatReply {
   session_id: string;
   reply: string;

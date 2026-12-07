@@ -5,7 +5,7 @@ import { History, RefreshCw, WifiOff } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import type { HealthState, StreamState } from "../hooks/useAgentSession";
 
-/** Trạng thái thật của agent server (GET /health) và kênh theo dõi job. */
+/** Trạng thái thật của agent server (GET /api/v1/agent/health) và kênh theo dõi job. */
 export default function ConnectionStatus({
   health,
   stream,

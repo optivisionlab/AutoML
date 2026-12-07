@@ -570,7 +570,7 @@ export function applyWatchState(
   return next;
 }
 
-// Metric sai số: nhỏ hơn là tốt hơn (khớp LOWER_IS_BETTER ở agent/watcher.py).
+// Metric sai số: nhỏ hơn là tốt hơn (khớp LOWER_IS_BETTER ở src/backend/src/modules/agent/jobs/watcher.py).
 const LOWER_IS_BETTER = new Set(["mse", "mae", "mape", "rmse"]);
 
 export function metricDirection(metric: string | undefined): "higher" | "lower" | null {
@@ -580,7 +580,7 @@ export function metricDirection(metric: string | undefined): "higher" | "lower" 
 
 /**
  * Ghép bản ghi job từ GET /api/v1/inference/jobs (nút "Làm mới") vào view.
- * Cùng cách tính như summarize_job ở agent/watcher.py.
+ * Cùng cách tính như summarize_job ở src/backend/src/modules/agent/jobs/watcher.py.
  */
 export function mergeJobFromApi(current: JobView, raw: Record<string, any>, now: number): JobView {
   // Phản hồi "Làm mới" tới muộn hơn sự kiện kết thúc (đọc lúc job còn chạy): không kéo job đã

@@ -24,7 +24,7 @@ import { OrphanTurns, isTurnEnd, turnEnd } from "../lib/orphanTurns";
 import { applyActionEvent, reconcileActions, type PendingActionView } from "../lib/actions";
 import type { AgentEvent, ChatReply, HealthInfo, UploadedDataset } from "../lib/events";
 
-// Cùng danh sách PROBLEM_TYPES của agent (src/backend/agent/tools.py).
+// Cùng danh sách PROBLEM_TYPES của agent (src/backend/src/modules/agent/engine/tools.py).
 export const PROBLEM_TYPES = ["classification", "regression", "time_series"] as const;
 export type ProblemType = (typeof PROBLEM_TYPES)[number];
 export const isProblemType = (value: unknown): value is ProblemType =>

@@ -33,6 +33,9 @@ services:
       - "${PORT_BACK_END:-9999}:9999"
     env_file:
       - ../.env
+    environment:
+      # Agent (src/modules/agent) gọi API backend qua HTTP vào chính tiến trình này: ghi đè giá trị trong .env.
+      HAUTOML_BASE_URL: http://localhost:9999
     depends_on:
       mongo:
         condition: service_healthy
@@ -67,29 +70,6 @@ services:
         condition: service_started
       mqtt:
         condition: service_started
-    networks:
-      - hautoml_net
-
-  # ==========================================
-  # 3b. HAutoML Agent (chat AI, gọi backend qua HTTP bằng token của người dùng)
-  # ==========================================
-  hautoml-agent:
-    build:
-      context: ..
-      dockerfile: agent/Dockerfile
-    container_name: hautoml_agent
-    restart: unless-stopped
-    ports:
-      - "${PORT_AGENT:-9500}:9500"
-    env_file:
-      - ../.env
-    environment:
-      # Ghi đè giá trị chạy ngoài Docker trong .env: trong mạng compose backend là hautoml-service:9999.
-      HAUTOML_BASE_URL: http://hautoml-service:9999
-      AGENT_HOST: 0.0.0.0
-      AGENT_PORT: "9500"
-    depends_on:
-      - hautoml-service
     networks:
       - hautoml_net
 

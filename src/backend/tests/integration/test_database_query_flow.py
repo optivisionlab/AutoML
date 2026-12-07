@@ -15,18 +15,15 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
 # Local Libraries
-# Image backend (deploy/Dockerfile) chỉ chép src/, assets/, tests/ - không có agent/. Khi đó bỏ qua
-# file này; chạy trong repo (cả agent/) thì test chạy đủ.
-tools = pytest.importorskip("agent.tools", reason="cần thư mục agent/ (chạy test trong repo)")
-HAutoMLClient = pytest.importorskip("agent.api_client").HAutoMLClient
-
-from src.config import settings  # noqa: E402
-from src.core import dependencies  # noqa: E402
-from src.main import app  # noqa: E402
-from src.modules.database_connections import router as router_module  # noqa: E402
-from src.modules.database_connections.service import ConnectionService  # noqa: E402
-from src.modules.datasets.service import DatasetService  # noqa: E402
-from tests.database_sources import FakeConnectionRepository, FakeDatasetRepository, glass_frame, make_duckdb, make_sqlite  # noqa: E402
+from src.config import settings
+from src.core import dependencies
+from src.main import app
+from src.modules.agent.clients.api_client import HAutoMLClient
+from src.modules.agent.engine import tools
+from src.modules.database_connections import router as router_module
+from src.modules.database_connections.service import ConnectionService
+from src.modules.datasets.service import DatasetService
+from tests.database_sources import FakeConnectionRepository, FakeDatasetRepository, glass_frame, make_duckdb, make_sqlite
 
 
 USER = {"_id": "user-1", "username": "alice", "role": "user"}

@@ -3,13 +3,16 @@ import { getPublicEnv } from "@/core/config/publicEnv";
 import type { AgentEvent, HealthInfo } from "./events";
 
 /**
- * Địa chỉ agent server, đọc LÚC GỌI như NEXT_PUBLIC_BASE_API: image frontend build một lần rồi chạy ở nhiều nơi,
- * NEXT_PUBLIC_AGENT_API lấy từ biến môi trường của container (layout.tsx tiêm window.__HAUTOML_ENV__).
- * Đọc thẳng process.env thì Next.js chốt cứng giá trị lúc build -> trên server trình duyệt gọi localhost của chính nó.
+ * Agent là một module của backend (src/backend/src/modules/agent): API nằm dưới `${NEXT_PUBLIC_BASE_API}/api/v1/agent/*`.
+ * Đọc LÚC GỌI: image frontend build một lần rồi chạy ở nhiều nơi, NEXT_PUBLIC_BASE_API lấy từ biến môi trường của
+ * container (layout.tsx tiêm window.__HAUTOML_ENV__). Đọc thẳng process.env thì Next.js chốt cứng giá trị lúc build
+ * -> trên server trình duyệt gọi localhost của chính nó.
  */
-export const agentApiUrl = (): string => getPublicEnv("NEXT_PUBLIC_AGENT_API", "http://localhost:9500");
+// Bỏ dấu "/" cuối như các chỗ khác đọc NEXT_PUBLIC_BASE_API (authApi.ts), tránh "//api/v1".
+export const agentApiUrl = (): string =>
+  `${getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999").replace(/\/+$/, "")}/api/v1`;
 
-// Giới hạn này cũng được server (agent/uploads.py) áp lại. Kiểm tra ở đây chỉ
+// Giới hạn này cũng được server (src/backend/src/modules/agent/uploads.py) áp lại. Kiểm tra ở đây chỉ
 // để báo lỗi NGAY, không phải chờ tải lên xong mới biết - chốt thật nằm ở server.
 export const MAX_UPLOAD_MB = 20;
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024;
@@ -103,7 +106,7 @@ export function postJson(path: string, body: unknown, signal?: AbortSignal): Pro
 }
 
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthInfo> {
-  const res = await fetch(`${agentApiUrl()}/health`, { signal, cache: "no-store" });
+  const res = await fetch(`${agentApiUrl()}/agent/health`, { signal, cache: "no-store" });
   if (!res.ok) throw new AgentHttpError(res.status, `HTTP ${res.status}`);
   return res.json();
 }

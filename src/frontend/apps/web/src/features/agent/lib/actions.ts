@@ -1,5 +1,5 @@
 /**
- * Thẻ xác nhận hành động thật - khớp với src/backend/agent/actions.py.
+ * Thẻ xác nhận hành động thật - khớp với src/backend/src/modules/agent/engine/actions.py.
  *
  * Agent không tự huấn luyện, bật / tắt model hay bật tự kích hoạt: tool chỉ ĐỀ NGHỊ, server phát
  * `action_pending` (kèm token một lần) và hành động chỉ chạy khi người dùng bấm Xác nhận
