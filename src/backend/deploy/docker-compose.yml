@@ -33,6 +33,18 @@ services:
       - "${PORT_BACK_END:-9999}:9999"
     env_file:
       - ../.env
+    environment:
+      # Agent (src/modules/agent) gọi API backend qua HTTP vào chính tiến trình này: ghi đè giá trị trong .env.
+      HAUTOML_BASE_URL: http://localhost:9999
+    depends_on:
+      mongo:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
     networks:
       - hautoml_net
 
@@ -49,6 +61,15 @@ services:
     command: ["python", "-m", "src.kafka_consumer"]
     env_file:
       - ../.env
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      mqtt:
+        condition: service_started
     networks:
       - hautoml_net
 
@@ -83,7 +104,8 @@ services:
   # 5. MinIO Object Storage (S3-compatible)
   # ==========================================
   minio:
-    image: quay.io/minio/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    pull_policy: if_not_present
     container_name: minio
     restart: unless-stopped
     ports:
@@ -124,6 +146,12 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
     volumes:
       - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      start_period: 20s
+      retries: 10
     networks:
       - hautoml_net
 
@@ -138,6 +166,11 @@ services:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 10s
+      retries: 10
     networks:
       - hautoml_net
 

@@ -34,3 +34,37 @@ class TestSettings(unittest.TestCase):
         self.assertIsNotNone(settings.RAY.HEAD_ADDRESS)
         if settings.RAY.ACTOR_IDLE_TIMEOUT is not None:
             self.assertGreaterEqual(settings.RAY.ACTOR_IDLE_TIMEOUT, 0)
+
+
+def test_agent_settings_read_the_agent_env_names(monkeypatch):
+    # Cùng tên biến môi trường như trước khi agent vào backend; giữ giá trị THÔ, chỗ dùng tự đọc và rơi về mặc định.
+    from src.config.settings import AgentSettings
+
+    monkeypatch.setenv("HAUTOML_BASE_URL", "http://backend:9999")
+    monkeypatch.setenv("AGENT_TURN_TOKEN_BUDGET", "123")
+    monkeypatch.setenv("LLM_PROVIDER", "google")
+    monkeypatch.setenv("AGENT_STATE_DIR", "/state")
+    agent = AgentSettings(_env_file=None)
+    assert agent.BASE_URL == "http://backend:9999"
+    assert agent.TURN_TOKEN_BUDGET == "123"
+    assert agent.LLM_PROVIDER == "google"
+    assert agent.STATE_DIR == "/state"
+
+
+def test_agent_settings_defaults_and_bad_values_never_break_startup(monkeypatch):
+    from src.config.settings import AgentSettings
+
+    for name in ("HAUTOML_BASE_URL", "HAUTOML_API_PREFIX", "LLM_PROVIDER", "AGENT_TEMPERATURE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AGENT_HISTORY_TOKEN_BUDGET", "nhiều lắm")  # gõ nhầm: backend vẫn khởi động
+    agent = AgentSettings(_env_file=None)
+    assert agent.BASE_URL == "http://localhost:9999"
+    assert agent.API_PREFIX == "/api/v1"
+    assert agent.LLM_PROVIDER is None and agent.TEMPERATURE is None
+    assert agent.HISTORY_TOKEN_BUDGET == "nhiều lắm"
+
+
+def test_settings_has_agent_group():
+    from src.config.settings import AgentSettings
+
+    assert isinstance(settings.AGENT, AgentSettings)

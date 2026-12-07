@@ -45,3 +45,8 @@ pyhive==0.7.0
 thrift==0.25.0
 thrift-sasl==0.4.3
 sqlalchemy-redshift==1.0.0
+sqlglot==30.30.0
+
+# Agent (src/modules/agent)
+openai==3.65.0
+langfuse==4.18.0

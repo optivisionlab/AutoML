@@ -133,6 +133,7 @@ def mock_lifespan_services(monkeypatch):
     monkeypatch.setattr("src.main.kafka_service.connect", AsyncMock())
     monkeypatch.setattr("src.main.kafka_service.disconnect", AsyncMock())
     monkeypatch.setattr("src.main.minio_service.close", AsyncMock())
+    monkeypatch.setattr("src.main.shutdown_agent", AsyncMock())
     monkeypatch.setattr("src.shared.email.email_service.send_verification_email", MagicMock(return_value=True))
     monkeypatch.setattr("src.shared.email.email_service.send_otp", MagicMock(return_value=True))
 

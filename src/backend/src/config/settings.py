@@ -79,6 +79,78 @@ class RaySettings(CommonSettings):
     ACTOR_IDLE_TIMEOUT: int = Field(default=0, validation_alias="RAY_ACTOR_IDLE_TIMEOUT")
 
 
+class DatabaseSourceSettings(CommonSettings):
+    """
+    Nguồn dữ liệu ngoài (SQL / NoSQL) mà người dùng và agent truy vấn qua KẾT NỐI ĐÃ LƯU.
+
+    ENCRYPTION_KEY: khoá Fernet mã hoá mật khẩu kết nối; để trống thì tính năng bị tắt (không có
+        khoá mặc định). Tạo bằng: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    FILES_DIR: chỉ được đọc file SQLite/DuckDB nằm trong thư mục này (chặn đọc file tuỳ ý trên server).
+    MONGO_ALLOWED_HOSTS: host MongoDB được phép kết nối (chặn SSRF), cách nhau bởi dấu phẩy; mặc định
+        rỗng = tắt MongoDB. Database của chính ứng dụng (MONGODB.NAME) luôn bị chặn.
+    SQL_ALLOWED_HOSTS: host PostgreSQL / MySQL được phép kết nối (chặn SSRF), cách nhau bởi dấu phẩy;
+        mặc định rỗng = tắt hai loại này. Tài khoản database khai cho HAutoML phải chỉ có quyền SELECT.
+    """
+    ENCRYPTION_KEY: str = Field(default="", validation_alias="DB_CONNECTION_ENCRYPTION_KEY")
+    FILES_DIR: Path = Field(default=BASE_DIR / "data_sources", validation_alias="DB_SOURCE_FILES_DIR")
+    # Mặc định KHÔNG cho host nào: MongoDB của chính ứng dụng thường không bật xác thực, mở sẵn
+    # localhost/mongodb là cho người dùng đọc tbl_User của mọi người. Quản trị tự khai nguồn ngoài.
+    MONGO_ALLOWED_HOSTS: str = Field(default="", validation_alias="DB_SOURCE_MONGO_ALLOWED_HOSTS")
+    SQL_ALLOWED_HOSTS: str = Field(default="", validation_alias="DB_SOURCE_SQL_ALLOWED_HOSTS")
+    QUERY_TIMEOUT_SECONDS: float = Field(default=10.0, validation_alias="DB_SOURCE_QUERY_TIMEOUT_SECONDS")
+    WORKER_MEMORY_MB: int = Field(default=1536, validation_alias="DB_SOURCE_WORKER_MEMORY_MB")
+    PREVIEW_MAX_ROWS: int = 100
+    PREVIEW_MAX_BYTES: int = 8 * 1024 * 1024
+    IMPORT_MAX_ROWS: int = 50000
+    IMPORT_MAX_BYTES: int = 64 * 1024 * 1024
+    PREVIEW_TTL_SECONDS: int = 900
+    IMPORT_LEASE_SECONDS: int = 600
+
+
+class AgentSettings(CommonSettings):
+    """
+    Agent AI (src/modules/agent, API /api/v1/agent/*). Tên biến môi trường giữ nguyên như trước.
+
+    Giữ GIÁ TRỊ THÔ (chuỗi, None = không đặt): mỗi chỗ dùng trong agent tự đọc số / khoảng hợp lệ và rơi về
+    mặc định khi sai, nên một giá trị gõ nhầm không làm backend không khởi động được. Ý nghĩa và mặc định từng
+    biến: src/backend/docs/agent.md (mục "Cấu hình").
+
+    Key của nhà cung cấp LLM (GEMINI_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, AZURE_OPENAI_*, FPT_*...) và
+    LANGFUSE_* KHÔNG nằm ở đây: clients/providers.py tra chúng theo bảng provider (mỗi provider có vài tên biến
+    thay thế) và SDK openai / langfuse cũng tự đọc biến môi trường.
+    """
+    # Địa chỉ chính backend mà agent gọi API (không kèm tiền tố) - agent gọi lại chính tiến trình này qua HTTP.
+    BASE_URL: str = Field(default="http://localhost:9999", validation_alias="HAUTOML_BASE_URL")
+    API_PREFIX: str = Field(default="/api/v1", validation_alias="HAUTOML_API_PREFIX")
+
+    # LLM
+    LLM_PROVIDER: str | None = Field(default=None, validation_alias="LLM_PROVIDER")
+    LLM_MODEL: str | None = Field(default=None, validation_alias="LLM_MODEL")
+    LLM_TIMEOUT: str | None = Field(default=None, validation_alias="AGENT_LLM_TIMEOUT")
+    LLM_MAX_RETRIES: str | None = Field(default=None, validation_alias="AGENT_LLM_MAX_RETRIES")
+    TEMPERATURE: str | None = Field(default=None, validation_alias="AGENT_TEMPERATURE")
+
+    # Hạn mức một lượt chat / một người dùng / toàn server
+    TURN_TOKEN_BUDGET: str | None = Field(default=None, validation_alias="AGENT_TURN_TOKEN_BUDGET")
+    TURN_DEADLINE_SECONDS: str | None = Field(default=None, validation_alias="AGENT_TURN_DEADLINE_SECONDS")
+    MAX_TOOL_CALLS_PER_TURN: str | None = Field(default=None, validation_alias="AGENT_MAX_TOOL_CALLS_PER_TURN")
+    USER_TOKENS_PER_HOUR: str | None = Field(default=None, validation_alias="AGENT_USER_TOKENS_PER_HOUR")
+    MAX_CONCURRENT_TURNS: str | None = Field(default=None, validation_alias="AGENT_MAX_CONCURRENT_TURNS")
+
+    # Lịch sử hội thoại của Agent Manager
+    HISTORY_FULL_TURNS: str | None = Field(default=None, validation_alias="AGENT_HISTORY_FULL_TURNS")
+    HISTORY_TOKEN_BUDGET: str | None = Field(default=None, validation_alias="AGENT_HISTORY_TOKEN_BUDGET")
+
+    # Theo dõi job nền, thẻ xác nhận, lưu trạng thái theo dõi qua restart (SQLite; None = chỉ trong RAM)
+    JOB_POLL_SECONDS: str | None = Field(default=None, validation_alias="AGENT_JOB_POLL_SECONDS")
+    ACTION_TTL_SECONDS: str | None = Field(default=None, validation_alias="AGENT_ACTION_TTL_SECONDS")
+    STATE_DIR: str | None = Field(default=None, validation_alias="AGENT_STATE_DIR")
+
+    # Chỉ cho chat ở terminal (python -m src.modules.agent.cli): tài khoản agent tự đăng nhập.
+    USER: str | None = Field(default=None, validation_alias="AGENT_USER")
+    PASSWORD: str | None = Field(default=None, validation_alias="AGENT_PASSWORD")
+
+
 class BackendAddress(CommonSettings):
     HOST: str = Field(default="localhost", validation_alias="BACKEND_HOST")
     PORT: int = Field(default=9999, validation_alias="BACKEND_PORT")
@@ -104,6 +176,9 @@ class Settings(CommonSettings):
     # Database Settings
     MONGODB: MongoDB = Field(default_factory=MongoDB)
 
+    # Nguồn dữ liệu ngoài cho kết nối đã lưu (SQL agent)
+    DATABASE_SOURCES: DatabaseSourceSettings = Field(default_factory=DatabaseSourceSettings)
+
     # Minio Settings
     MINIO: MinIOSettings = Field(default_factory=MinIOSettings)
 
@@ -127,6 +202,9 @@ class Settings(CommonSettings):
 
     # Ray Settings
     RAY: RaySettings = Field(default_factory=RaySettings)
+
+    # Agent AI Settings
+    AGENT: AgentSettings = Field(default_factory=AgentSettings)
 
     # List of allowed API sources
     BACKEND_CORS_ORIGINS: list[str] = [

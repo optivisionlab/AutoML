@@ -13,8 +13,10 @@ from src.shared import mqtt_service, kafka_service, minio_service, backblaze_ser
 from src.modules.auth import auth
 from src.modules.users import users
 from src.modules.datasets import datasets
+from src.modules.database_connections import database_connections
 from src.modules.notifications import notifications
 from src.modules.inference import inference
+from src.modules.agent import agent, AgentBodyLimitMiddleware, shutdown_agent
 
 
 # Activate Logging
@@ -35,6 +37,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Application shutdown process
+    await shutdown_agent()
     await databases.DatabaseManager.close_connection()
     await mqtt_service.disconnect()
     await kafka_service.disconnect()
@@ -51,6 +54,10 @@ app = FastAPI(
 )
 
 
+# Body limit for agent routes only (/api/v1/agent/*). Added BEFORE setup_middlewares so CORS wraps it:
+# its 413 still carries CORS headers and the browser can read the error.
+app.add_middleware(AgentBodyLimitMiddleware)
+
 # Cross-Origin Resource Sharing
 middlewares.setup_middlewares(app=app)
 
@@ -62,7 +69,9 @@ app.include_router(auth, prefix="/api/v1")
 app.include_router(users, prefix="/api/v1")
 app.include_router(notifications, prefix="/api/v1")
 app.include_router(datasets, prefix="/api/v1")
+app.include_router(database_connections, prefix="/api/v1")
 app.include_router(inference, prefix="/api/v1")
+app.include_router(agent, prefix="/api/v1")
 
 
 @app.get("/", tags=["Health Check"])
@@ -81,4 +90,7 @@ if __name__ == "__main__":
         host=settings.BACKEND.HOST,
         port=settings.BACKEND.PORT,
         reload=settings.PROJECT.ENVIRONMENT == "development",
+        # Agent SSE streams (/api/v1/agent/events) are almost always open: stop waiting for them after 5 s so the
+        # lifespan shutdown still runs inside Docker's default 10 s stop grace period (no SIGKILL).
+        timeout_graceful_shutdown=5,
     )
