@@ -12,6 +12,7 @@ import {
 } from "@/core/api/datasetApi";
 import { PROBLEM_TYPES, isProblemType, type ActiveDataset, type ChatItem, type ProblemType } from "../hooks/useAgentSession";
 import { isJobActive, type ConfigView, type JobView } from "../lib/eventAdapter";
+import { readDatasetPreview } from "../lib/datasetPreview";
 import { formatScore, shortId } from "../lib/format";
 import { card, pillButton } from "../lib/ui";
 import ConfigSummaryCard, { ValidationBadge } from "./ConfigSummaryCard";
@@ -36,9 +37,8 @@ function Empty({ children }: { children: ReactNode }) {
 function PreviewTable({ datasetId, onRows }: { datasetId: string; onRows?: (rows: number) => void }) {
   const t = useTranslations("Agent.dataset");
   const [load, { data, isFetching, isError }] = useLazyGetDatasetDataPreviewQuery();
-  // transformResponse ở datasetApi trả { rows, data: [...] } chứ không bọc BaseResponse.
-  const payload = data as unknown as { rows?: number; data?: Record<string, unknown>[] } | undefined;
-  const rows = (payload?.data ?? []).slice(0, 10);
+  // Backend trả BaseResponse { data: { rows, records } } - đọc qua readDatasetPreview (chịu được cả dạng cũ).
+  const rows = readDatasetPreview(data).records.slice(0, 10);
   const columns = rows.length ? Object.keys(rows[0]) : [];
 
   if (!data && !isFetching && !isError) {
@@ -47,7 +47,7 @@ function PreviewTable({ datasetId, onRows }: { datasetId: string; onRows?: (rows
         type="button"
         onClick={async () => {
           const result = await load({ datasetId, numRows: 10 }).unwrap().catch(() => null);
-          const total = (result as unknown as { rows?: number } | null)?.rows;
+          const total = readDatasetPreview(result).rows;
           if (typeof total === "number") onRows?.(total);
         }}
         className={cn(pillButton, "mt-3 w-full justify-center rounded-xl")}

@@ -7,6 +7,7 @@ import { useGetDatasetDataPreviewQuery } from "@/core/api/datasetApi";
 import { useGetModelDeploymentInfoQuery, usePredictRealtimeMutation } from "@/core/api/inferenceApi";
 import { cn } from "@/shared/lib/utils";
 import { coerceFeature, featureKinds, shortBackendError, stepUnit, timeSeriesHint } from "../lib/predict";
+import { readDatasetPreview } from "../lib/datasetPreview";
 import { input, primaryPill } from "../lib/ui";
 import { useApiErrorText } from "./useApiErrorText";
 
@@ -43,9 +44,10 @@ export default function InferenceForm({
   // Preview dataset (xem lib/predict.ts): kiểu thật của từng cột lúc train, và với
   // time_series là mốc cuối + bước thời gian để chỉ người dùng nhập mốc hợp lệ.
   const preview = useGetDatasetDataPreviewQuery({ datasetId: sourceDatasetId ?? "", numRows: 50 }, { skip: !sourceDatasetId });
-  // transformResponse ở datasetApi trả { rows, data: [...] } chứ không bọc BaseResponse.
-  const previewPayload = preview.data as unknown as { rows?: number; data?: Record<string, unknown>[] } | undefined;
-  const previewRows = previewPayload?.data;
+  // Backend trả BaseResponse { data: { rows, records } } - đọc qua readDatasetPreview (chịu được cả dạng cũ).
+  // Chưa có phản hồi thì previewRows là undefined (lib/predict phân biệt "chưa biết" với "không có dòng").
+  const previewPayload = preview.data ? readDatasetPreview(preview.data) : undefined;
+  const previewRows = previewPayload?.records;
   const totalRows = previewPayload?.rows;
   const columnCount = previewRows?.[0] ? Object.keys(previewRows[0]).length : 1;
   const wantFull =
@@ -59,7 +61,9 @@ export default function InferenceForm({
   const seriesRows = wantFull
     ? full.isError
       ? previewRows
-      : (full.data as unknown as { data?: Record<string, unknown>[] } | undefined)?.data
+      : full.data
+        ? readDatasetPreview(full.data).records
+        : undefined
     : previewRows;
   // Chờ biết kiểu cột rồi mới cho gửi: gửi sớm thì "001" của cột chữ vẫn bị đoán thành số.
   // Không lấy được preview (lỗi) thì mới đành đoán như cũ - cột số là trường hợp phổ biến,
