@@ -11,7 +11,6 @@ import base64
 import functools
 import json
 import logging
-import os
 import re
 import threading
 import time
@@ -25,6 +24,7 @@ from fastapi import HTTPException, Request
 from starlette.datastructures import UploadFile
 
 # Local modules
+from src.config.settings import settings
 from src.modules.agent import uploads
 from src.modules.agent.clients.api_client import ApiError, HAutoMLClient
 from src.modules.agent.engine import tools
@@ -49,7 +49,7 @@ MAX_BUSY_TURNS_PER_OWNER = 2
 
 def _user_hourly_tokens() -> int:
     """Trần token LLM mỗi người dùng trong 60 phút gần nhất (AGENT_USER_TOKENS_PER_HOUR, 0 = tắt)."""
-    raw = os.getenv("AGENT_USER_TOKENS_PER_HOUR", "").strip()
+    raw = (settings.AGENT.USER_TOKENS_PER_HOUR or "").strip()
     return int(raw) if raw.isdigit() else 1_000_000
 
 
@@ -83,7 +83,7 @@ WATCHING_TTL_SECONDS = 26 * 60 * 60
 
 
 def _turn_workers() -> int:
-    raw = os.getenv("AGENT_MAX_CONCURRENT_TURNS", "").strip()
+    raw = (settings.AGENT.MAX_CONCURRENT_TURNS or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else 32
 
 

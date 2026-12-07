@@ -19,11 +19,13 @@ MỘT hành động cụ thể (loại, job / config, điều kiện) chứ khô
 
 # Standard libraries
 import hmac
-import os
 import secrets
 import threading
 import time
 from dataclasses import dataclass, field
+
+# Local modules
+from src.config.settings import settings
 
 
 DEFAULT_TTL_SECONDS = 30 * 60
@@ -38,7 +40,7 @@ FINAL_STATUSES = ("done", "failed", "rejected", "expired", "superseded")
 
 def action_ttl() -> float:
     """AGENT_ACTION_TTL_SECONDS trong .env (giây), không đặt hoặc sai thì 30 phút."""
-    raw = os.getenv("AGENT_ACTION_TTL_SECONDS", "").strip()
+    raw = (settings.AGENT.ACTION_TTL_SECONDS or "").strip()
     try:
         value = float(raw) if raw else DEFAULT_TTL_SECONDS
     except ValueError:

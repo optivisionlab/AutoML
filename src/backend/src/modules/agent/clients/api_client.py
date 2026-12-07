@@ -13,7 +13,6 @@ login được giữ trong instance và tự động gắn vào header của cá
 """
 
 # Standard libraries
-import os
 import re
 from urllib.parse import quote
 
@@ -21,13 +20,16 @@ from urllib.parse import quote
 import httpx
 from dotenv import load_dotenv
 
+# Local modules
+from src.config.settings import settings
+
 
 # Load file .env
 load_dotenv()
 
 
-DEFAULT_BASE_URL = os.getenv("HAUTOML_BASE_URL", "http://localhost:9999")
-API_PREFIX = "/" + os.getenv("HAUTOML_API_PREFIX", "/api/v1").strip("/")
+DEFAULT_BASE_URL = settings.AGENT.BASE_URL
+API_PREFIX = "/" + settings.AGENT.API_PREFIX.strip("/")
 
 # Trần của backend cho page_size.
 _PAGE_SIZE = 100

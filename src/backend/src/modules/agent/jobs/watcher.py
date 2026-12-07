@@ -17,11 +17,11 @@ FULL_CHECK_EVERY lần một.
 
 # Standard libraries
 import logging
-import os
 import threading
 import time
 
 # Local modules
+from src.config.settings import settings
 from src.modules.agent.engine import tools
 from src.modules.agent.clients import tracing
 from src.modules.agent.engine.agent_openai import log_exception
@@ -71,7 +71,7 @@ _OPS = {
 
 
 def poll_seconds() -> float:
-    raw = os.getenv("AGENT_JOB_POLL_SECONDS", "").strip()
+    raw = (settings.AGENT.JOB_POLL_SECONDS or "").strip()
     try:
         return max(2.0, float(raw)) if raw else DEFAULT_POLL_SECONDS
     except ValueError:

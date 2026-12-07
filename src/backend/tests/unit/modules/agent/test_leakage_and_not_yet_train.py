@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from tests.unit.agent.test_agent import session  # noqa: F401 - fixture dùng chung
+from tests.unit.modules.agent.test_agent import session  # noqa: F401 - fixture dùng chung
 
 from src.modules.agent.engine import tools
 from src.modules.agent.engine.skills import load_skills
@@ -60,7 +60,7 @@ def test_manager_relays_leakage_warnings_and_does_not_overpromise():
 def test_job_done_event_repeats_config_warnings(session):
     """Cảnh báo có ở lượt chốt config nhưng báo kết quả job lại quên - sự kiện job xong
     phải mang theo cảnh báo của chính config job đó."""
-    from tests.unit.agent.test_agent import SUCCESS_JOB
+    from tests.unit.modules.agent.test_agent import SUCCESS_JOB
     warning = "Cột 'StudentID' trông như khoá định danh, thường không mang thông tin dự đoán."
     session.team.handoff.configs["cfg_abc123"] = {"config_id": "cfg_abc123", "config": {}, "warnings": [warning]}
     session.team.handoff.jobs["job-9"] = "cfg_abc123"

@@ -20,6 +20,9 @@ from dataclasses import dataclass
 # Third party libraries
 from dotenv import load_dotenv
 
+# Local modules
+from src.config.settings import settings
+
 
 # Load file .env
 load_dotenv()
@@ -34,7 +37,7 @@ DEFAULT_LLM_TIMEOUT = 300.0
 def llm_timeout() -> float:
     """AGENT_LLM_TIMEOUT trong .env (giây), không đặt hoặc sai thì dùng mặc định."""
     try:
-        value = float(os.getenv("AGENT_LLM_TIMEOUT", "").strip() or DEFAULT_LLM_TIMEOUT)
+        value = float((settings.AGENT.LLM_TIMEOUT or "").strip() or DEFAULT_LLM_TIMEOUT)
     except ValueError:
         return DEFAULT_LLM_TIMEOUT
     return value if value > 0 else DEFAULT_LLM_TIMEOUT
@@ -182,7 +185,7 @@ def resolve(provider: str | None = None, model: str | None = None) -> ProviderCo
         ValueError: provider không nằm trong danh sách hỗ trợ.
         RuntimeError: thiếu API key, hoặc thiếu cấu hình bắt buộc của Azure.
     """
-    name = (provider or os.getenv("LLM_PROVIDER") or "openrouter").lower()
+    name = (provider or settings.AGENT.LLM_PROVIDER or "openrouter").lower()
 
     if name not in _PROVIDERS:
         raise ValueError(f"Provider không hỗ trợ: {name!r}. Chọn một trong {SUPPORTED}")
@@ -196,7 +199,7 @@ def resolve(provider: str | None = None, model: str | None = None) -> ProviderCo
             f"Đặt một trong các biến môi trường: {', '.join(spec['key_env'])}"
         )
 
-    resolved_model = model or os.getenv("LLM_MODEL") or spec["default_model"]
+    resolved_model = model or settings.AGENT.LLM_MODEL or spec["default_model"]
 
     if spec["kind"] != "azure":
         if not resolved_model:

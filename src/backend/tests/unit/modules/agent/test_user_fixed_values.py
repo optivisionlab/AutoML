@@ -15,7 +15,7 @@ import pytest
 from src.modules.agent.engine import agent_openai, tools
 from src.modules.agent.clients import providers
 from src.modules.agent.engine.chat import ChatSession
-from tests.unit.agent.test_agent import Backend, DatabaseBackend
+from tests.unit.modules.agent.test_agent import Backend, DatabaseBackend
 
 
 @pytest.fixture(autouse=True)

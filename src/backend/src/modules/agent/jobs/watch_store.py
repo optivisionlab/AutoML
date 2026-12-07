@@ -14,6 +14,9 @@ import threading
 import time
 from pathlib import Path
 
+# Local modules
+from src.config.settings import settings
+
 # Bản ghi không ai quay lại nhận sau chừng này thì bỏ: job chắc chắn đã kết thúc từ lâu.
 RECORD_TTL_SECONDS = 7 * 24 * 3600
 
@@ -57,7 +60,7 @@ class WatchStore:
 
 def default_store() -> WatchStore | None:
     """Store tại $AGENT_STATE_DIR/watches.sqlite3 (đã dọn bản ghi quá hạn), hoặc None khi không cấu hình."""
-    directory = os.getenv("AGENT_STATE_DIR", "").strip()
+    directory = (settings.AGENT.STATE_DIR or "").strip()
     if not directory:
         return None
     Path(directory).mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,7 @@
 import asyncio
 
 import src.main
+from src.config.settings import settings
 from src.modules.agent import middlewares
 
 AGENT_PATHS = {
@@ -62,7 +63,7 @@ def test_body_limit_ignores_non_agent_paths():
 def test_backend_starts_without_llm_keys(test_client, monkeypatch):
     for key in LLM_KEYS:
         monkeypatch.setenv(key, "")
-    monkeypatch.setenv("LLM_PROVIDER", "google")
+    monkeypatch.setattr(settings.AGENT, "LLM_PROVIDER", "google")
     assert test_client.get("/").status_code == 200
     health = test_client.get("/api/v1/agent/health")
     assert health.status_code == 200

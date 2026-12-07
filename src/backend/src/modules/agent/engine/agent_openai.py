@@ -29,13 +29,13 @@ import inspect
 import json
 from types import SimpleNamespace
 import logging
-import os
 import random
 import threading
 import time
 import traceback
 
 # Local modules
+from src.config.settings import settings
 from src.modules.agent.engine import tools
 from src.modules.agent.clients import tracing
 from src.modules.agent.clients.api_client import HAutoMLClient
@@ -140,7 +140,7 @@ def llm_temperature() -> float | None:
     định, so sánh được giữa các lần chạy; không đặt thì giữ mặc định của provider (vài model reasoning từ chối
     tham số này).
     """
-    raw = os.getenv("AGENT_TEMPERATURE", "").strip()
+    raw = (settings.AGENT.TEMPERATURE or "").strip()
     try:
         value = float(raw) if raw else None
     except ValueError:
@@ -150,7 +150,7 @@ def llm_temperature() -> float | None:
 
 def llm_max_retries() -> int:
     """AGENT_LLM_MAX_RETRIES trong .env, không đặt hoặc sai thì 5 (tier miễn phí Gemini / OpenRouter hay trả 503)."""
-    raw = os.getenv("AGENT_LLM_MAX_RETRIES", "").strip()
+    raw = (settings.AGENT.LLM_MAX_RETRIES or "").strip()
     return int(raw) if raw.isdigit() else DEFAULT_LLM_MAX_RETRIES
 
 
@@ -225,7 +225,7 @@ def create_completion(llm, time_left=None, cancel_event: threading.Event | None 
 
 def turn_token_budget() -> int:
     """AGENT_TURN_TOKEN_BUDGET trong .env, không đặt hoặc sai thì dùng mặc định."""
-    raw = os.getenv("AGENT_TURN_TOKEN_BUDGET", "").strip()
+    raw = (settings.AGENT.TURN_TOKEN_BUDGET or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_TURN_TOKEN_BUDGET
 
 # Những khoá bị che khi in log, tránh lộ mật khẩu ra terminal.

@@ -106,8 +106,13 @@ Muốn dùng model của Anthropic thì đi qua OpenRouter với
 
 ## Cấu hình
 
-Viết thẳng vào `src/backend/.env` - `providers.py` gọi `load_dotenv()` nên tự
-tìm và nạp file này, **không cần `export`**:
+Viết thẳng vào `src/backend/.env` (chạy bằng Docker thì compose nạp file này vào container), **không cần
+`export`**. Các biến riêng của agent được khai trong `src/config/settings.py`, class `AgentSettings`
+(`settings.AGENT`), giống các nhóm cấu hình khác của backend; tên biến môi trường giữ nguyên. Settings giữ giá trị
+thô, chỗ dùng trong agent tự đọc số và rơi về mặc định khi giá trị sai, nên gõ nhầm một biến agent không làm
+backend không khởi động được. Key của nhà cung cấp LLM (`GEMINI_API_KEY`, `OPENAI_API_KEY`...) và `LANGFUSE_*`
+thì `clients/providers.py` đọc thẳng từ môi trường (mỗi provider có vài tên biến thay thế, SDK cũng tự đọc), nên
+`providers.py` vẫn gọi `load_dotenv()` cho lúc chạy ngoài Docker:
 
 ```dotenv
 LLM_PROVIDER=google
@@ -454,13 +459,13 @@ bền các trạng thái này (vào MongoDB) là việc riêng chưa làm.
 
 ## Kiểm tra hồi quy
 
-Bộ test agent nằm trong bộ test của backend (`tests/unit/agent/`), không gọi
+Bộ test agent nằm trong bộ test của backend (`tests/unit/modules/agent/`), không gọi
 LLM thật và không tạo job train:
 
 ```bash
 cd src/backend
 python -m pip install -r requirements.txt -r tests/requirements.txt
-python -m pytest tests/unit/agent -c tests/pytest.ini
+python -m pytest tests/unit/modules/agent -c tests/pytest.ini
 ```
 
 Các ca kiểm tra gồm đăng ký tool/skill, Manager uỷ thác cho Data Agent, payload

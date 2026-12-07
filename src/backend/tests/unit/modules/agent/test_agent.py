@@ -10,6 +10,8 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
+from src.config.settings import settings
+
 from src.modules.agent.engine import agent_openai, skills, team, tools
 from src.modules.agent.clients import providers
 import src.main
@@ -678,7 +680,7 @@ def test_wide_dataset_profile_lists_every_column_name():
 
 def test_old_turns_are_compacted_and_history_stays_valid(session, monkeypatch):
     session.messages = session.messages[:1]  # bỏ tin mặc định của fixture: test đếm đúng lịch sử
-    monkeypatch.setenv("AGENT_HISTORY_FULL_TURNS", "2")
+    monkeypatch.setattr(settings.AGENT, "HISTORY_FULL_TURNS", "2")
     replies = []
     for turn in range(6):
         replies += [response(tool="unknown"), response(f"Trả lời {turn}")]
@@ -2968,7 +2970,7 @@ def test_one_overlong_time_column_does_not_hide_the_rest():
 def test_hourly_token_budget_per_user(monkeypatch):
     monkeypatch.setattr(service, "_sessions", {})
     monkeypatch.setattr(service, "_owner_spend", {})
-    monkeypatch.setenv("AGENT_USER_TOKENS_PER_HOUR", "1000")
+    monkeypatch.setattr(settings.AGENT, "USER_TOKENS_PER_HOUR", "1000")
     service._record_spend("user-1", 1_200)
     entry = service._sessions["s1"] = _stub_entry("user-1")
     with pytest.raises(HTTPException) as error:
@@ -3379,7 +3381,7 @@ def test_transient_llm_errors_are_retried_with_a_bounded_timeout():
 
 
 def test_retries_stop_at_the_configured_limit(monkeypatch):
-    monkeypatch.setenv("AGENT_LLM_MAX_RETRIES", "2")
+    monkeypatch.setattr(settings.AGENT, "LLM_MAX_RETRIES", "2")
     create = Mock(side_effect=_status_error(503))
     llm = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     with pytest.raises(RuntimeError):
@@ -3402,7 +3404,7 @@ def test_hung_provider_cannot_hold_a_turn_past_its_deadline(session, monkeypatch
     clock = [0.0]
     monkeypatch.setattr(chat_module.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(agent_openai.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
-    monkeypatch.setenv("AGENT_TURN_DEADLINE_SECONDS", "600")
+    monkeypatch.setattr(settings.AGENT, "TURN_DEADLINE_SECONDS", "600")
     timeouts = []
 
     def hang(**request):
@@ -3422,7 +3424,7 @@ def test_turn_that_runs_out_of_time_between_steps_ends_cleanly(session, monkeypa
 
     clock = [0.0]
     monkeypatch.setattr(chat_module.time, "monotonic", lambda: clock[0])
-    monkeypatch.setenv("AGENT_TURN_DEADLINE_SECONDS", "600")
+    monkeypatch.setattr(settings.AGENT, "TURN_DEADLINE_SECONDS", "600")
 
     def slow_tool_step(**_):
         clock[0] += 700                                                    # bước đầu (kèm tool) tiêu hết hạn
@@ -3673,7 +3675,7 @@ def test_health_does_not_leak_configuration_details(monkeypatch):
 
 @pytest.mark.parametrize("value,sent", [("0.2", 0.2), ("", None), ("nóng", None), ("5", None)])
 def test_temperature_is_sent_only_when_configured(monkeypatch, value, sent):
-    monkeypatch.setenv("AGENT_TEMPERATURE", value)
+    monkeypatch.setattr(settings.AGENT, "TEMPERATURE", value)
     create = Mock(return_value=response("ok"))
     llm = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     agent_openai.create_completion(llm, model="m", messages=[])
@@ -3925,7 +3927,7 @@ def _overflow_error(text="This model's maximum context length is 128000 tokens",
 
 
 def test_history_over_token_budget_masks_old_tool_results(session, monkeypatch):
-    monkeypatch.setenv("AGENT_HISTORY_TOKEN_BUDGET", "3000")
+    monkeypatch.setattr(settings.AGENT, "HISTORY_TOKEN_BUDGET", "3000")
     session.messages = session.messages[:1] + sum((_turn_with_big_tool(i) for i in range(3)), [])
     session.compact_history()
     tool_messages = [m for m in session.messages if m["role"] == "tool"]
@@ -4175,7 +4177,7 @@ def test_store_purges_records_older_than_ttl(tmp_path, monkeypatch):
 
 def test_default_store_is_disabled_without_state_dir(monkeypatch):
     from src.modules.agent.jobs import watch_store
-    monkeypatch.delenv("AGENT_STATE_DIR", raising=False)
+    monkeypatch.setattr(settings.AGENT, "STATE_DIR", None)
     assert watch_store.default_store() is None
 
 
@@ -4441,7 +4443,7 @@ def test_tool_budget_refusal_skips_the_tool_but_answers_it():
 
 
 def test_session_caps_tool_calls_per_turn(session, monkeypatch):
-    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS_PER_TURN", "2")
+    monkeypatch.setattr(settings.AGENT, "MAX_TOOL_CALLS_PER_TURN", "2")
     listing = Mock(return_value=[])
     session.api.list_datasets = listing
     session.team.tools_for = lambda agent: (

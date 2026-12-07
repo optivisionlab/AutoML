@@ -24,12 +24,12 @@ Lệnh trong lúc chat:
 # Standard libraries
 import argparse
 import json
-import os
 import threading
 import time
 import uuid
 
 # Local modules
+from src.config.settings import settings
 from src.modules.agent.clients import providers, tracing
 from src.modules.agent.engine import skills as skills_module, tools
 from src.modules.agent.engine.agent_openai import (
@@ -65,7 +65,7 @@ def turn_deadline_seconds() -> float:
     AGENT_TURN_DEADLINE_SECONDS (mặc định 600): thời gian tối đa của MỘT lượt chat. Lượt bình thường
     mất vài chục giây; provider treo / lặp thì lượt dừng đúng hạn, nhả phiên và thread thay vì giữ hàng chục phút.
     """
-    raw = os.getenv("AGENT_TURN_DEADLINE_SECONDS", "").strip()
+    raw = (settings.AGENT.TURN_DEADLINE_SECONDS or "").strip()
     try:
         value = float(raw) if raw else DEFAULT_TURN_DEADLINE_SECONDS
     except ValueError:
@@ -79,7 +79,7 @@ def _full_turns() -> int:
     (AGENT_HISTORY_FULL_TURNS, mặc định 4). Lượt cũ hơn chỉ giữ câu của người
     dùng và câu trả lời cuối.
     """
-    raw = os.getenv("AGENT_HISTORY_FULL_TURNS", "").strip()
+    raw = (settings.AGENT.HISTORY_FULL_TURNS or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else 4
 
 
@@ -98,7 +98,7 @@ def _max_tool_calls_per_turn() -> int:
     AGENT_MAX_TOOL_CALLS_PER_TURN (mặc định 40): tổng số lần gọi tool của MỘT lượt, cả Manager lẫn sub-agent. Lượt
     huấn luyện đầy đủ dùng khoảng 10-15; trần chặn trường hợp vòng lặp tool tốn tiền mà trần bước không bắt được.
     """
-    raw = os.getenv("AGENT_MAX_TOOL_CALLS_PER_TURN", "").strip()
+    raw = (settings.AGENT.MAX_TOOL_CALLS_PER_TURN or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_MAX_TOOL_CALLS_PER_TURN
 
 
@@ -111,7 +111,7 @@ def _history_token_budget() -> int:
     quả tool cũ bị thay bằng bản tóm gọn. Đếm theo lượt thôi không đủ: 4 lượt mỗi lượt vài kết quả tool 40k ký tự
     đã đủ làm mỗi bước của Manager gửi lại hàng chục nghìn token.
     """
-    raw = os.getenv("AGENT_HISTORY_TOKEN_BUDGET", "").strip()
+    raw = (settings.AGENT.HISTORY_TOKEN_BUDGET or "").strip()
     return int(raw) if raw.isdigit() and int(raw) > 0 else DEFAULT_HISTORY_TOKEN_BUDGET
 
 

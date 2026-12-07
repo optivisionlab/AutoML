@@ -16,7 +16,7 @@ import pytest
 from src.modules.agent.engine import agent_openai, chat as chat_module, ids
 from src.modules.agent.clients import providers
 from src.modules.agent.engine.chat import ChatSession
-from tests.unit.agent.test_agent import Backend
+from tests.unit.modules.agent.test_agent import Backend
 
 DS = ["6b085e148e6a07f17f740902", "6b085e148e6a07f17f740903", "6b085e148e6a07f17f740904"]
 JOBS = ["6b085e158e6a07f17f740908", "6b085e1f8e6a07f17f740909"]

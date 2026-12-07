@@ -17,7 +17,6 @@ Các hàm ở đây là Python thuần nên gọi trực tiếp được mà kh�
 import json
 import math
 import logging
-import os
 import re
 import sys
 import time
@@ -25,6 +24,7 @@ from collections import Counter
 from datetime import datetime
 
 # Local modules
+from src.config.settings import settings
 from src.modules.agent.clients.api_client import ApiError, HAutoMLClient
 
 
@@ -1204,8 +1204,8 @@ def ensure_login(client: HAutoMLClient) -> dict:
     if client.access_token:
         return {"ok": True, "note": "Đã có token sẵn."}
 
-    username = os.getenv("AGENT_USER")
-    password = os.getenv("AGENT_PASSWORD")
+    username = settings.AGENT.USER
+    password = settings.AGENT.PASSWORD
 
     if not username or not password:
         return {
