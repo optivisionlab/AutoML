@@ -22,7 +22,7 @@ import {
 } from "../lib/eventAdapter";
 import { OrphanTurns, isTurnEnd, turnEnd } from "../lib/orphanTurns";
 import { applyActionEvent, reconcileActions, type PendingActionView } from "../lib/actions";
-import { loadChat, prepareRestored, restoredNotice, saveChat } from "../lib/chatStorage";
+import { isStaleAction, loadChat, prepareRestored, restoredNotice, saveChat } from "../lib/chatStorage";
 import type { AgentEvent, ChatReply, HealthInfo, UploadedDataset } from "../lib/events";
 
 // useLayoutEffect chỉ chạy được ở trình duyệt; khi render phía server thì dùng useEffect (tránh cảnh báo SSR).
@@ -191,6 +191,10 @@ export function useAgentSession(token: string, userKey: string) {
   // Lượt có luồng đứt giữa chừng: turn_id -> số lần kênh nền đã mở lại trong lúc chờ. Lượt
   // vẫn chạy xong trên server và kết thúc bằng turn_done / turn_failed mang ĐÚNG turn_id đó.
   const orphans = useRef(new OrphanTurns());
+  // seq cuối trang đã xử lý trước khi reload (lib/chatStorage.ts). Sự kiện thẻ xác nhận cũ hơn mốc này - kể cả
+  // của cuộc trò chuyện trước "Cuộc trò chuyện mới" - không dựng lại thẻ khi server phát lại bộ đệm.
+  // null = không có bản lưu; đổi phiên thì bỏ (seq của phiên mới đánh lại từ 1).
+  const restoredSeq = useRef<number | null>(null);
   // Lượt đang chạy, và kết thúc của nó nếu turn_done / turn_failed đã tới trước khi luồng đứt.
   const currentTurnId = useRef<string | null>(null);
   const activeTurnEnd = useRef<{ reply?: string; error?: string } | null>(null);
@@ -309,6 +313,7 @@ export function useAgentSession(token: string, userKey: string) {
     setWatching([]);
     setProbeEvents(false);
     seq.current.reset();
+    restoredSeq.current = null;
     unreplayed.current = false;
     replayUntil.current = null;
     orphans.current.clear();
@@ -326,6 +331,7 @@ export function useAgentSession(token: string, userKey: string) {
       if (sessionRef.current && id !== sessionRef.current) {
         generation.current += 1;
         seq.current.reset();
+        restoredSeq.current = null;
         replayUntil.current = null;
         setWatching([]);
         setProbeEvents(false);
@@ -381,7 +387,7 @@ export function useAgentSession(token: string, userKey: string) {
       }
 
       setJobs((prev) => applyJobEvent(prev, event));
-      setPendingActions((prev) => applyActionEvent(prev, event));
+      if (!isStaleAction(event.seq, restoredSeq.current)) setPendingActions((prev) => applyActionEvent(prev, event));
 
       const jobId = event.job_id ? String(event.job_id) : null;
       if (!jobId) return;
@@ -417,6 +423,7 @@ export function useAgentSession(token: string, userKey: string) {
   useIsomorphicLayoutEffect(() => {
     const saved = loadChat<ChatItem, JobView, ActiveDataset>(userKey, readStoredSession(userKey));
     chatRestored.current = saved !== null;
+    restoredSeq.current = typeof saved?.lastSeq === "number" ? saved.lastSeq : null;
     if (!saved) return;
     const restored = prepareRestored(saved.items, saved.jobs, saved.pendingTurns);
     if (restored.items.length) {
@@ -450,6 +457,8 @@ export function useAgentSession(token: string, userKey: string) {
       jobs,
       pendingTurns: orphans.current.pending(),
       activeDataset,
+      // Chưa phát lại xong sau reload thì seq.last còn nhỏ: giữ mốc đã lưu, không lùi về 0.
+      lastSeq: Math.max(seq.current.last, restoredSeq.current ?? 0),
     });
   }, [items, jobs, sessionId, userKey, activeDataset]);
 

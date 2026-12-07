@@ -14,6 +14,7 @@ import {
   MAX_STORED_ITEMS,
   chatStorageKey,
   clearAgentTabStorage,
+  isStaleAction,
   loadChat,
   prepareRestored,
   restoredNotice,
@@ -239,4 +240,20 @@ test("đăng xuất: xoá mọi khoá agent của tab (chat + session_id), giữ
   clearAgentTabStorage(storage);
   assert.deepEqual([...storage.data.keys()], ["other-key"]);
   assert.doesNotThrow(() => clearAgentTabStorage(new FakeStorage({ broken: true })));
+});
+
+test("lastSeq (mốc sự kiện đã thấy) được lưu và đọc lại; sai kiểu thì bỏ", () => {
+  const storage = new FakeStorage();
+  saveChat("u1", { sessionId: "s1", items: items(1), jobs: {}, lastSeq: 42 }, storage);
+  assert.equal(loadChat("u1", "s1", storage)?.lastSeq, 42);
+  storage.setItem(chatStorageKey("u1"), JSON.stringify({ v: 1, sessionId: "s1", items: items(1), jobs: {}, lastSeq: "42" }));
+  assert.equal(loadChat("u1", "s1", storage)?.lastSeq, undefined);
+});
+
+test("isStaleAction: sự kiện thẻ xác nhận cũ hơn mốc đã lưu (gồm cuộc trò chuyện trước) bị bỏ khi phát lại", () => {
+  assert.equal(isStaleAction(10, 42), true);
+  assert.equal(isStaleAction(42, 42), true);
+  assert.equal(isStaleAction(43, 42), false);
+  assert.equal(isStaleAction(10, null), false); // không có bản lưu: xử lý như cũ
+  assert.equal(isStaleAction(undefined, 42), false);
 });

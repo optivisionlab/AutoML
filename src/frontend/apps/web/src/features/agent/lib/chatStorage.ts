@@ -50,6 +50,12 @@ export interface StoredChat<TItem, TJob, TDataset extends StoredDataset = Stored
   jobs: Record<string, TJob>;
   pendingTurns?: PendingTurn[];
   activeDataset?: TDataset | null;
+  /**
+   * seq cuối của EventBus mà trang đã xử lý lúc lưu. Reload phát lại sự kiện từ đầu bộ đệm của phiên - kể cả
+   * của cuộc trò chuyện TRƯỚC "Cuộc trò chuyện mới" (server xoá lịch sử nhưng không xoá bộ đệm): sự kiện thẻ
+   * xác nhận có seq <= mốc này không được dựng lại thẻ (xem isStaleAction).
+   */
+  lastSeq?: number;
 }
 
 /** Phần của một ChatItem mà bước khôi phục cần đọc. */
@@ -144,6 +150,7 @@ export function saveChat<TItem, TJob, TDataset extends StoredDataset = StoredDat
             jobs: chat.jobs,
             pendingTurns: chat.pendingTurns ?? [],
             activeDataset: chat.activeDataset ?? null,
+            ...(typeof chat.lastSeq === "number" ? { lastSeq: chat.lastSeq } : {}),
           }),
         );
         return;
@@ -185,7 +192,14 @@ export function loadChat<TItem, TJob, TDataset extends StoredDataset = StoredDat
         confirmed: turn.confirmed,
       }));
     const activeDataset = readDataset(data.activeDataset) as TDataset | null;
-    return { sessionId: data.sessionId ?? null, items, jobs, pendingTurns, activeDataset };
+    return {
+      sessionId: data.sessionId ?? null,
+      items,
+      jobs,
+      pendingTurns,
+      activeDataset,
+      ...(typeof data.lastSeq === "number" ? { lastSeq: data.lastSeq } : {}),
+    };
   } catch {
     return null;
   }
@@ -236,6 +250,15 @@ export function prepareRestored<T extends RestorableItem>(
  */
 export function restoredNotice(chatRestored: boolean, jobIds: string[]): { kind: "restored"; jobIds: string[] } | null {
   return chatRestored ? null : { kind: "restored", jobIds };
+}
+
+/**
+ * Sự kiện thẻ xác nhận (action_pending / action_resolved) đã nằm trong phần trang thấy trước khi reload - hoặc
+ * thuộc cuộc trò chuyện trước khi bấm "Cuộc trò chuyện mới". Phát lại thì bỏ: thẻ còn chờ thật vẫn về qua
+ * pending_actions của `hello`. restoredSeq null (không có bản lưu) = xử lý như cũ.
+ */
+export function isStaleAction(eventSeq: unknown, restoredSeq: number | null): boolean {
+  return typeof restoredSeq === "number" && typeof eventSeq === "number" && eventSeq <= restoredSeq;
 }
 
 /** Đăng xuất: xoá mọi khoá agent của tab (nội dung chat + session_id) - máy dùng chung không còn lại gì. */
