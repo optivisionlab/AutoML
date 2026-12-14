@@ -17,16 +17,33 @@ class MSSQLAdapter(BaseDatabaseAdapter):
         if not self.config.port:
             self.config.port = 1433
 
+    @staticmethod
+    def _detect_odbc_driver() -> str:
+        """Pick the newest installed SQL Server ODBC driver, falling back to Driver 17."""
+        try:
+            import pyodbc
+
+            installed = pyodbc.drivers()
+            for candidate in (
+                "ODBC Driver 18 for SQL Server",
+                "ODBC Driver 17 for SQL Server",
+            ):
+                if candidate in installed:
+                    return candidate
+        except Exception:
+            pass
+        return "ODBC Driver 17 for SQL Server"
+
     def get_connection_url(self) -> str:
         user = quote_plus(self.config.user or "")
         password = quote_plus(self.config.password or "")
         db = quote_plus(self.config.database)
-        
-        # ODBC driver name comes from extra_params (default: ODBC Driver 17 for SQL Server)
+
+        # ODBC driver name comes from extra_params, otherwise auto-detected
         driver = (
             self.config.extra_params.get("driver")
             or self.config.extra_params.get("odbc_driver")
-            or "ODBC Driver 17 for SQL Server"
+            or self._detect_odbc_driver()
         )
         driver_param = quote_plus(str(driver))
 
@@ -55,4 +72,3 @@ class MSSQLAdapter(BaseDatabaseAdapter):
         """MSSQL uses SELECT TOP instead of LIMIT."""
         safe_table = self.get_full_table_name(table_name)
         return f"SELECT TOP ({int(limit)}) * FROM {safe_table}"
-

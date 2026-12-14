@@ -18,7 +18,9 @@ from src.modules.datasets.schemas import (
     TrainingConfig,
     DatabaseConnection,
     TableInfoRequest,
-    ImportTableRequest
+    ImportTableRequest,
+    ImportMultipleTablesRequest,
+    ImportMultipleTablesResponse
 )
 from src.modules.datasets.service import DatasetService
 from src.modules.datasets.repository import DatasetRepository
@@ -170,6 +172,20 @@ async def import_database_table(
     return responses.BaseResponse(
         message=f"Table '{payload.table_name}' imported successfully",
         data=dataset
+    )
+
+
+@router.post("/database/import-multiple", response_model=responses.BaseResponse[ImportMultipleTablesResponse])
+async def import_database_tables(
+    payload: ImportMultipleTablesRequest,
+    current_user: dict = Depends(dependencies.get_current_user),
+    service: DatasetService = Depends(get_dataset_service)
+):
+    result = await service.import_database_tables(current_user=current_user, payload=payload)
+
+    return responses.BaseResponse(
+        message=f"Imported {result.total_imported} of {result.total_requested} tables",
+        data=result
     )
 
 

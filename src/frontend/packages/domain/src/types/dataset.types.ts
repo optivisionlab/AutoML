@@ -182,3 +182,30 @@ export interface ImportDatabaseTablePayload extends DatasetConnection {
 export type ImportDatabaseTableResponse = BaseResponse<Dataset> & {
   dataset_id?: string;
 };
+
+export interface TableImportItem {
+  table_name: string;
+  data_name: string;
+  description?: string | null;
+  public?: boolean;
+}
+
+export interface ImportMultipleTablesPayload extends DatabaseConnection {
+  tables: TableImportItem[];
+}
+
+export interface TableImportFailure {
+  table_name: string;
+  data_name: string;
+  error: string;
+}
+
+export interface ImportMultipleTablesData {
+  imported: Dataset[];
+  failed: TableImportFailure[];
+  total_requested: number;
+  total_imported: number;
+  total_failed: number;
+}
+
+export type ImportMultipleTablesResponse = BaseResponse<ImportMultipleTablesData>;
