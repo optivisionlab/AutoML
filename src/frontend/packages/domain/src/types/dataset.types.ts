@@ -190,7 +190,7 @@ export interface TableImportItem {
   public?: boolean;
 }
 
-export interface ImportMultipleTablesPayload extends DatabaseConnection {
+export interface ImportMultipleTablesPayload extends DatasetConnection {
   tables: TableImportItem[];
 }
 

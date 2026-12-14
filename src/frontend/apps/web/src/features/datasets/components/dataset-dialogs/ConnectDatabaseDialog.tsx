@@ -134,6 +134,8 @@ const databaseConfigs: Record<DatabaseType, DatabaseOptionConfig> = {
   },
   snowflake: {
     label: "Snowflake",
+    hasSchema: true,
+    defaultSchema: "PUBLIC",
     hostPlaceholder: "account.region.snowflakecomputing.com",
     userPlaceholder: "user_name",
     databasePlaceholder: "SNOWFLAKE_SAMPLE_DATA",
@@ -164,6 +166,7 @@ type FormState = {
   user: string;
   password: string;
   schema_name: string;
+  trustServerCertificate: boolean;
 };
 
 const initialForm: FormState = {
@@ -174,6 +177,20 @@ const initialForm: FormState = {
   user: "",
   password: "",
   schema_name: "public",
+  trustServerCertificate: false,
+};
+
+const extractErrorMessage = (err: unknown, fallback: string): string => {
+  const detail = (err as { data?: { detail?: unknown } })?.data?.detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => (item as { msg?: string })?.msg)
+      .filter((msg): msg is string => Boolean(msg));
+    if (messages.length > 0) {
+      return messages.join("; ");
+    }
+  }
+  return getApiErrorMessage(err, fallback);
 };
 
 export default function ConnectDatabaseDialog({
@@ -209,7 +226,11 @@ export default function ConnectDatabaseDialog({
   const connectionPayload = () => ({
     db_type: form.db_type,
     database: form.database.trim(),
-    host: selectedConfig.isFilePath ? undefined : form.host.trim() || "localhost",
+    host: selectedConfig.isFilePath
+      ? undefined
+      : form.db_type === "bigquery"
+        ? form.host.trim() || undefined
+        : form.host.trim() || "localhost",
     port: selectedConfig.isFilePath || !form.port ? undefined : Number(form.port),
     user: selectedConfig.isFilePath ? undefined : form.user.trim() || undefined,
     password: selectedConfig.isFilePath ? undefined : form.password || undefined,
@@ -217,17 +238,33 @@ export default function ConnectDatabaseDialog({
       selectedConfig.hasSchema && form.schema_name.trim()
         ? form.schema_name.trim()
         : undefined,
-    extra_params: {},
+    extra_params:
+      form.db_type === "mssql" && form.trustServerCertificate
+        ? { TrustServerCertificate: "yes" }
+        : {},
   });
 
   const toggleTable = (table: string) => {
-    setCheckedTables((prev) =>
-      prev.includes(table) ? prev.filter((item) => item !== table) : [...prev, table]
-    );
+    if (checkedTables.includes(table)) {
+      setCheckedTables((prev) => prev.filter((item) => item !== table));
+      return;
+    }
+    if (checkedTables.length >= 50) {
+      toast({
+        title: "Tối đa 50 bảng mỗi lượt nhập",
+        variant: "destructive",
+      });
+      return;
+    }
+    setCheckedTables((prev) => [...prev, table]);
   };
 
   const toggleAllTables = () => {
-    setCheckedTables(checkedTables.length === tables.length ? [] : [...tables]);
+    setCheckedTables(
+      checkedTables.length >= Math.min(tables.length, 50)
+        ? []
+        : tables.slice(0, 50)
+    );
   };
 
   const updateDatasetName = (table: string, name: string) => {
@@ -252,7 +289,12 @@ export default function ConnectDatabaseDialog({
       db_type: newType,
       port: config.defaultPort || "",
       schema_name: config.defaultSchema || "",
-      host: config.isFilePath ? "" : prev.host || "localhost",
+      host:
+        config.isFilePath || newType === "bigquery"
+          ? ""
+          : prev.host || "localhost",
+      trustServerCertificate:
+        newType === "mssql" ? prev.trustServerCertificate : false,
     }));
   };
 
@@ -308,16 +350,9 @@ export default function ConnectDatabaseDialog({
       setStep(2);
     } catch (err: unknown) {
       console.error("Connect DB error:", err);
-      const errorMsg =
-        (err as { data?: { detail?: string; message?: string } })?.data
-          ?.detail ||
-        (err as { data?: { detail?: string; message?: string } })?.data
-          ?.message ||
-        getApiErrorMessage(err, t("connectFailed"));
-
       toast({
         title: t("connectFailed"),
-        description: String(errorMsg),
+        description: extractErrorMessage(err, t("connectFailed")),
         variant: "destructive",
         duration: 5000,
       });
@@ -344,14 +379,9 @@ export default function ConnectDatabaseDialog({
       });
     } catch (err: unknown) {
       console.error("Preview table error:", err);
-      const errorMsg =
-        (err as { data?: { detail?: string; message?: string } })?.data
-          ?.detail ||
-        getApiErrorMessage(err, "Không thể xem trước bảng.");
-
       toast({
         title: "Lỗi xem trước",
-        description: String(errorMsg),
+        description: extractErrorMessage(err, "Không thể xem trước bảng."),
         variant: "destructive",
       });
     } finally {
@@ -382,11 +412,12 @@ export default function ConnectDatabaseDialog({
 
       const result = res.data;
       if (!result || result.total_imported === 0) {
-        const firstError = result?.failed?.[0];
         toast({
           title: t("importFailed"),
-          description: firstError
-            ? `${firstError.table_name}: ${firstError.error}`
+          description: result?.failed?.length
+            ? result.failed
+                .map((item) => `${item.table_name} (${item.error})`)
+                .join("; ")
             : t("importFailed"),
           variant: "destructive",
           duration: 6000,
@@ -395,12 +426,11 @@ export default function ConnectDatabaseDialog({
       }
 
       if (result.total_failed > 0) {
-        const failedSummary = result.failed
-          .map((item) => `${item.table_name} (${item.error})`)
-          .join("; ");
         toast({
           title: `Đã nhập ${result.total_imported}/${result.total_requested} bảng`,
-          description: `Không thể nhập: ${failedSummary}`,
+          description: `Không thể nhập: ${result.failed
+            .map((item) => `${item.table_name} (${item.error})`)
+            .join("; ")}`,
           variant: "destructive",
           duration: 7000,
         });
@@ -424,16 +454,9 @@ export default function ConnectDatabaseDialog({
       onSuccess?.();
     } catch (err: unknown) {
       console.error("Import DB tables error:", err);
-      const errorMsg =
-        (err as { data?: { detail?: string; message?: string } })?.data
-          ?.detail ||
-        (err as { data?: { detail?: string; message?: string } })?.data
-          ?.message ||
-        getApiErrorMessage(err, t("importFailed"));
-
       toast({
         title: t("importFailed"),
-        description: String(errorMsg),
+        description: extractErrorMessage(err, t("importFailed")),
         variant: "destructive",
         duration: 6000,
       });
@@ -580,6 +603,26 @@ export default function ConnectDatabaseDialog({
                         />
                       </div>
                     )}
+
+                    {form.db_type === "mssql" && (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground md:col-span-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 shrink-0"
+                          checked={form.trustServerCertificate}
+                          onChange={(e) =>
+                            updateField(
+                              "trustServerCertificate",
+                              e.target.checked
+                            )
+                          }
+                        />
+                        <span>
+                          Tin cậy chứng chỉ SSL máy chủ (TrustServerCertificate
+                          - cần khi dùng ODBC Driver 18 với chứng chỉ tự ký)
+                        </span>
+                      </label>
+                    )}
                   </>
                 )}
               </div>
@@ -635,9 +678,11 @@ export default function ConnectDatabaseDialog({
                         onClick={toggleAllTables}
                         className="h-7 px-2 text-xs font-semibold"
                       >
-                        {checkedTables.length === tables.length
+                        {checkedTables.length >= Math.min(tables.length, 50)
                           ? "Bỏ chọn tất cả"
-                          : "Chọn tất cả"}
+                          : tables.length > 50
+                            ? "Chọn 50 bảng đầu"
+                            : "Chọn tất cả"}
                       </Button>
                     </div>
 
@@ -660,6 +705,7 @@ export default function ConnectDatabaseDialog({
                                 type="checkbox"
                                 className="h-4 w-4 shrink-0"
                                 checked={isChecked}
+                                disabled={!isChecked && checkedTables.length >= 50}
                                 onChange={() => toggleTable(tbl)}
                               />
                               <span className="truncate font-mono text-xs font-semibold">
@@ -702,6 +748,7 @@ export default function ConnectDatabaseDialog({
 
                     <p className="automl-dialog-helper mt-1.5 text-xs text-muted-foreground">
                       Mỗi bảng được chọn sẽ được nhập thành một tập dữ liệu riêng trong &quot;Bộ dữ liệu của tôi&quot;. Bạn có thể sửa tên từng tập dữ liệu ở ô bên cạnh.
+                      {tables.length > 50 && " (Tối đa 50 bảng mỗi lượt nhập.)"}
                     </p>
                   </div>
 

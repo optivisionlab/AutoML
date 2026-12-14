@@ -50,7 +50,10 @@ class MSSQLAdapter(BaseDatabaseAdapter):
         url = f"mssql+pyodbc://{user}:{password}@{self.config.host}:{self.config.port}/{db}?driver={driver_param}"
 
         # Add TrustServerCertificate when provided
-        trust_cert = self.config.extra_params.get("trust_server_certificate") or self.config.extra_params.get("TrustServerCertificate")
+        if "trust_server_certificate" in self.config.extra_params:
+            trust_cert = self.config.extra_params["trust_server_certificate"]
+        else:
+            trust_cert = self.config.extra_params.get("TrustServerCertificate")
         if trust_cert is not None:
             url += f"&TrustServerCertificate={str(trust_cert).lower()}"
 

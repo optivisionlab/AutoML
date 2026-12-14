@@ -3,7 +3,6 @@ from urllib.parse import quote_plus
 
 # Third-party Libraries
 from sqlalchemy import create_engine
-from sqlalchemy.dialects.oracle.oracledb import OracleDialect_oracledb
 from sqlalchemy.engine import Engine
 
 # Local Libraries
@@ -13,7 +12,7 @@ from src.adapters.base import BaseDatabaseAdapter, DatabaseConfig
 class OracleAdapter(BaseDatabaseAdapter):
     """Oracle Database adapter (oracledb)."""
 
-    _identifier_preparer = OracleDialect_oracledb().identifier_preparer
+    _identifier_preparer = None
 
     def __init__(self, config: DatabaseConfig):
         super().__init__(config)
@@ -49,6 +48,10 @@ class OracleAdapter(BaseDatabaseAdapter):
         # Delegate to SQLAlchemy's Oracle preparer so reflected lowercase names
         # (stored uppercase in Oracle) stay unquoted while mixed-case, reserved,
         # or special-character identifiers are double-quoted and escaped.
+        if self._identifier_preparer is None:
+            from sqlalchemy.dialects.oracle.oracledb import OracleDialect_oracledb
+
+            type(self)._identifier_preparer = OracleDialect_oracledb().identifier_preparer
         return self._identifier_preparer.quote(identifier)
 
     def build_select_query(self, table_name: str, limit: int = 50000) -> str:

@@ -687,29 +687,21 @@ class DatasetService:
         return DatasetService._dataframe_to_parquet_bytes(df, table_name)
 
     @staticmethod
-    def _read_multiple_database_tables(
-        config: DatabaseConfig,
-        tables: list[TableImportItem],
-        limit: int,
-    ) -> tuple[list[tuple[TableImportItem, io.BytesIO]], list[TableImportFailure]]:
-        ready: list[tuple[TableImportItem, io.BytesIO]] = []
-        failed: list[TableImportFailure] = []
-        with DatabaseAdapterFactory.create(config) as adapter:
+    def _open_verified_adapter(config: DatabaseConfig):
+        adapter = DatabaseAdapterFactory.create(config)
+        try:
             adapter.test_connection()
-            for item in tables:
-                try:
-                    df = adapter.fetch_table_to_dataframe(item.table_name, limit=limit)
-                    buffer = DatasetService._dataframe_to_parquet_bytes(df, item.table_name)
-                    ready.append((item, buffer))
-                except (DatabaseAdapterError, ValueError) as exc:
-                    failed.append(
-                        TableImportFailure(
-                            table_name=item.table_name,
-                            data_name=item.data_name,
-                            error=str(exc),
-                        )
-                    )
-        return ready, failed
+            return adapter
+        except Exception:
+            adapter.dispose()
+            raise
+
+    @staticmethod
+    def _read_adapter_table_to_parquet(adapter, table_name: str, limit: int) -> io.BytesIO:
+        return DatasetService._dataframe_to_parquet_bytes(
+            adapter.fetch_table_to_dataframe(table_name, limit=limit),
+            table_name,
+        )
 
     @staticmethod
     async def _run_database_call(func, *args) -> Any:
@@ -834,32 +826,53 @@ class DatasetService:
         payload: ImportMultipleTablesRequest,
         limit: int = 50000,
     ) -> ImportMultipleTablesResponse:
-        ready, failed = await self._run_database_call(
-            self._read_multiple_database_tables,
+        adapter = await self._run_database_call(
+            self._open_verified_adapter,
             payload.to_config(),
-            payload.tables,
-            limit,
         )
-
         imported: list[DatasetResponse] = []
-        for item, buffer in ready:
-            try:
-                dataset = await self._persist_parquet_dataset(
-                    current_user=current_user,
-                    parquet_buffer=buffer,
-                    data_name=item.data_name,
-                    description=item.description,
-                    public=item.public,
-                )
-                imported.append(dataset)
-            except Exception as exc:
-                failed.append(
-                    TableImportFailure(
-                        table_name=item.table_name,
-                        data_name=item.data_name,
-                        error=getattr(exc, "detail", None) or str(exc) or type(exc).__name__,
+        failed: list[TableImportFailure] = []
+        try:
+            for item in payload.tables:
+                try:
+                    buffer = await asyncio.to_thread(
+                        self._read_adapter_table_to_parquet,
+                        adapter,
+                        item.table_name,
+                        limit,
                     )
-                )
+                except Exception as exc:
+                    failed.append(
+                        TableImportFailure(
+                            table_name=item.table_name,
+                            data_name=item.data_name,
+                            error=str(exc) or type(exc).__name__,
+                        )
+                    )
+                    continue
+
+                try:
+                    imported.append(
+                        await self._persist_parquet_dataset(
+                            current_user=current_user,
+                            parquet_buffer=buffer,
+                            data_name=item.data_name,
+                            description=item.description,
+                            public=item.public,
+                        )
+                    )
+                except Exception as exc:
+                    failed.append(
+                        TableImportFailure(
+                            table_name=item.table_name,
+                            data_name=item.data_name,
+                            error=getattr(exc, "detail", None) or str(exc) or type(exc).__name__,
+                        )
+                    )
+                finally:
+                    buffer.close()
+        finally:
+            await asyncio.to_thread(adapter.dispose)
 
         return ImportMultipleTablesResponse(
             imported=imported,
