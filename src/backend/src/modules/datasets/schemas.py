@@ -3,7 +3,7 @@ from enum import Enum
 from datetime import datetime
 
 # Third-party Libraries
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, field_validator
 
 # Local Libraries
 from src.adapters import DatabaseConfig
@@ -118,3 +118,36 @@ class ImportTableRequest(DatabaseConnection):
     data_name: str
     description: str | None = None
     public: bool = False
+
+
+class TableImportItem(BaseModel):
+    table_name: str = Field(..., min_length=1)
+    data_name: str = Field(..., min_length=1)
+    description: str | None = None
+    public: bool = False
+
+    @field_validator("table_name", "data_name")
+    @classmethod
+    def _strip_non_empty(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("must not be empty")
+        return cleaned
+
+
+class ImportMultipleTablesRequest(DatabaseConnection):
+    tables: list[TableImportItem] = Field(..., min_length=1, max_length=50)
+
+
+class TableImportFailure(BaseModel):
+    table_name: str
+    data_name: str
+    error: str
+
+
+class ImportMultipleTablesResponse(BaseModel):
+    imported: list[DatasetResponse]
+    failed: list[TableImportFailure]
+    total_requested: int
+    total_imported: int
+    total_failed: int

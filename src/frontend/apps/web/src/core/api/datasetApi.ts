@@ -15,12 +15,17 @@ import {
   type GetDatasetsParams,
   type ImportDatabaseTablePayload,
   type ImportDatabaseTableResponse,
+  type ImportMultipleTablesData,
+  type ImportMultipleTablesPayload,
+  type ImportMultipleTablesResponse,
   type ProblemMetricsResponse,
   type GetProblemMetricsParams,
   type TableInfoRequest,
   type TableInfoResponse,
   type TableInfoData,
   type TableColumnSchema,
+  type TableImportFailure,
+  type TableImportItem,
   type StartTrainingPayload,
   type StartTrainingResponse,
 } from "@automl/domain";
@@ -47,12 +52,17 @@ export type {
   GetDatasetsParams,
   ImportDatabaseTablePayload,
   ImportDatabaseTableResponse,
+  ImportMultipleTablesData,
+  ImportMultipleTablesPayload,
+  ImportMultipleTablesResponse,
   ProblemMetricsResponse,
   GetProblemMetricsParams,
   TableInfoRequest,
   TableInfoResponse,
   TableInfoData,
   TableColumnSchema,
+  TableImportFailure,
+  TableImportItem,
   StartTrainingPayload,
   StartTrainingResponse,
 };
@@ -280,6 +290,19 @@ export const datasetApi = baseApi.injectEndpoints({
       invalidatesTags: ["Dataset"],
     }),
 
+    // 4.8 POST /api/v1/datasets/database/import-multiple
+    importDatabaseTables: builder.mutation<
+      ImportMultipleTablesResponse,
+      ImportMultipleTablesPayload
+    >({
+      query: (payload) => ({
+        url: "/api/v1/datasets/database/import-multiple",
+        method: "POST",
+        data: payload,
+      }),
+      invalidatesTags: ["Dataset"],
+    }),
+
     // Legacy hook compatibility
     getDatasetsByUserId: builder.query<Dataset[], string | void>({
       query: (userId) => ({
@@ -315,6 +338,7 @@ export const {
   useGetProblemMetricsQuery,
   useGetTableInfoMutation,
   useImportDatabaseTableMutation,
+  useImportDatabaseTablesMutation,
   useLazyGetDatasetDataPreviewQuery,
   useLazyGetDatasetFeaturesQuery,
   useLazyGetDatasetInfoQuery,

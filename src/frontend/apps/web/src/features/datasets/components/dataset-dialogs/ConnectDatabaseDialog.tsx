@@ -29,7 +29,7 @@ import { useToast } from "@/shared/hooks/use-toast";
 import { useTranslations } from "next-intl";
 import {
   useConnectDatabaseMutation,
-  useImportDatabaseTableMutation,
+  useImportDatabaseTablesMutation,
   useGetTableInfoMutation,
   type TableInfoData,
 } from "@/core/api/datasetApi";
@@ -49,7 +49,10 @@ type DatabaseType =
   | "mssql"
   | "oracle"
   | "clickhouse"
+  | "trino"
+  | "hive"
   | "snowflake"
+  | "bigquery"
   | "redshift";
 
 interface DatabaseOptionConfig {
@@ -113,11 +116,34 @@ const databaseConfigs: Record<DatabaseType, DatabaseOptionConfig> = {
     userPlaceholder: "default",
     databasePlaceholder: "default",
   },
+  trino: {
+    label: "Trino / Presto",
+    defaultPort: "8080",
+    hasSchema: true,
+    defaultSchema: "default",
+    hostPlaceholder: "localhost",
+    userPlaceholder: "admin",
+    databasePlaceholder: "catalog (e.g. memory, hive)",
+  },
+  hive: {
+    label: "Apache Hive",
+    defaultPort: "10000",
+    hostPlaceholder: "localhost",
+    userPlaceholder: "hive",
+    databasePlaceholder: "default",
+  },
   snowflake: {
     label: "Snowflake",
     hostPlaceholder: "account.region.snowflakecomputing.com",
     userPlaceholder: "user_name",
     databasePlaceholder: "SNOWFLAKE_SAMPLE_DATA",
+  },
+  bigquery: {
+    label: "Google BigQuery",
+    hasSchema: true,
+    hostPlaceholder: "my-gcp-project (optional)",
+    userPlaceholder: "(uses GCP credentials)",
+    databasePlaceholder: "my-gcp-project",
   },
   redshift: {
     label: "Amazon Redshift",
@@ -160,8 +186,8 @@ export default function ConnectDatabaseDialog({
 
   const [connectDatabase, { isLoading: isConnecting }] =
     useConnectDatabaseMutation();
-  const [importDatabaseTable, { isLoading: isImporting }] =
-    useImportDatabaseTableMutation();
+  const [importDatabaseTables, { isLoading: isImporting }] =
+    useImportDatabaseTablesMutation();
   const [getTableInfo, { isLoading: isPreviewingTable }] =
     useGetTableInfoMutation();
 
@@ -171,11 +197,46 @@ export default function ConnectDatabaseDialog({
 
   // Dữ liệu sau khi kết nối bước 1
   const [tables, setTables] = useState<string[]>([]);
-  const [selectedTable, setSelectedTable] = useState<string>("");
-  const [dataName, setDataName] = useState<string>("");
+  const [checkedTables, setCheckedTables] = useState<string[]>([]);
+  const [datasetNames, setDatasetNames] = useState<Record<string, string>>({});
+  const [previewingTableName, setPreviewingTableName] = useState<string | null>(
+    null
+  );
   const [tablePreview, setTablePreview] = useState<TableInfoData | null>(null);
 
   const selectedConfig = databaseConfigs[form.db_type];
+
+  const connectionPayload = () => ({
+    db_type: form.db_type,
+    database: form.database.trim(),
+    host: selectedConfig.isFilePath ? undefined : form.host.trim() || "localhost",
+    port: selectedConfig.isFilePath || !form.port ? undefined : Number(form.port),
+    user: selectedConfig.isFilePath ? undefined : form.user.trim() || undefined,
+    password: selectedConfig.isFilePath ? undefined : form.password || undefined,
+    schema_name:
+      selectedConfig.hasSchema && form.schema_name.trim()
+        ? form.schema_name.trim()
+        : undefined,
+    extra_params: {},
+  });
+
+  const toggleTable = (table: string) => {
+    setCheckedTables((prev) =>
+      prev.includes(table) ? prev.filter((item) => item !== table) : [...prev, table]
+    );
+  };
+
+  const toggleAllTables = () => {
+    setCheckedTables(checkedTables.length === tables.length ? [] : [...tables]);
+  };
+
+  const updateDatasetName = (table: string, name: string) => {
+    setDatasetNames((prev) => ({ ...prev, [table]: name }));
+  };
+
+  const hasMissingDatasetName = checkedTables.some(
+    (tbl) => !(datasetNames[tbl] || "").trim()
+  );
 
   const updateField = <K extends keyof FormState>(
     field: K,
@@ -198,8 +259,9 @@ export default function ConnectDatabaseDialog({
   const resetForm = () => {
     setForm(initialForm);
     setTables([]);
-    setSelectedTable("");
-    setDataName("");
+    setCheckedTables([]);
+    setDatasetNames({});
+    setPreviewingTableName(null);
     setTablePreview(null);
     setStep(1);
   };
@@ -223,42 +285,20 @@ export default function ConnectDatabaseDialog({
     }
 
     try {
-      const payload = {
-        db_type: form.db_type,
-        database: form.database.trim(),
-        host: selectedConfig.isFilePath
-          ? undefined
-          : form.host.trim() || "localhost",
-        port:
-          selectedConfig.isFilePath || !form.port
-            ? undefined
-            : Number(form.port),
-        user: selectedConfig.isFilePath
-          ? undefined
-          : form.user.trim() || undefined,
-        password: selectedConfig.isFilePath
-          ? undefined
-          : form.password || undefined,
-        schema_name:
-          selectedConfig.hasSchema && form.schema_name.trim()
-            ? form.schema_name.trim()
-            : undefined,
-        extra_params: {},
-      };
+      const res = await connectDatabase(connectionPayload()).unwrap();
 
-      const res = await connectDatabase(payload).unwrap();
-
-      const tableList = (res as any)?.data?.tables || (res as any)?.tables || [];
+      const tableList: string[] =
+        (res as any)?.data?.tables || (res as any)?.tables || [];
       setTables(tableList);
       setTablePreview(null);
+      setPreviewingTableName(null);
 
-      if (tableList.length > 0) {
-        setSelectedTable(tableList[0]);
-        setDataName(tableList[0]);
-      } else {
-        setSelectedTable("");
-        setDataName("");
-      }
+      const initialNames: Record<string, string> = {};
+      tableList.forEach((tbl) => {
+        initialNames[tbl] = tbl;
+      });
+      setDatasetNames(initialNames);
+      setCheckedTables(tableList.length > 0 ? [tableList[0]] : []);
 
       toast({
         title: t("connectSuccess"),
@@ -284,42 +324,22 @@ export default function ConnectDatabaseDialog({
     }
   };
 
-  // Xem trước schema & 5 dòng dữ liệu của bảng đã chọn (API 4.6 POST /api/v1/datasets/database/table-info)
-  const handlePreviewTable = async () => {
-    if (!selectedTable) return;
+  // Xem trước schema & 5 dòng dữ liệu của bảng được chọn (API 4.6 POST /api/v1/datasets/database/table-info)
+  const handlePreviewTable = async (tableName: string) => {
+    if (!tableName) return;
+    setPreviewingTableName(tableName);
     try {
-      const payload = {
-        db_type: form.db_type,
-        database: form.database.trim(),
-        host: selectedConfig.isFilePath
-          ? undefined
-          : form.host.trim() || "localhost",
-        port:
-          selectedConfig.isFilePath || !form.port
-            ? undefined
-            : Number(form.port),
-        user: selectedConfig.isFilePath
-          ? undefined
-          : form.user.trim() || undefined,
-        password: selectedConfig.isFilePath
-          ? undefined
-          : form.password || undefined,
-        schema_name:
-          selectedConfig.hasSchema && form.schema_name.trim()
-            ? form.schema_name.trim()
-            : undefined,
-        extra_params: {},
-        table_name: selectedTable,
+      const res = await getTableInfo({
+        ...connectionPayload(),
+        table_name: tableName,
         limit: 5,
-      };
-
-      const res = await getTableInfo(payload).unwrap();
+      }).unwrap();
       const previewData = (res as any)?.data || res;
       setTablePreview(previewData);
 
       toast({
         title: "Đã tải cấu trúc bảng",
-        description: `Bảng '${selectedTable}' có ${previewData?.columns?.length || 0} cột và ${previewData?.preview_count || 0} dòng mẫu.`,
+        description: `Bảng '${tableName}' có ${previewData?.columns?.length || 0} cột và ${previewData?.preview_count || 0} dòng mẫu.`,
         className: "bg-green-100 text-green-800 border border-green-300",
       });
     } catch (err: unknown) {
@@ -334,12 +354,14 @@ export default function ConnectDatabaseDialog({
         description: String(errorMsg),
         variant: "destructive",
       });
+    } finally {
+      setPreviewingTableName(null);
     }
   };
 
-  // Bước 2: Import bảng vào AutoML
+  // Bước 2: Import các bảng đã chọn vào AutoML
   const handleImport = async () => {
-    if (!selectedTable || !dataName.trim()) {
+    if (checkedTables.length === 0 || hasMissingDatasetName) {
       toast({
         title: t("missingTableOrName"),
         variant: "destructive",
@@ -347,39 +369,52 @@ export default function ConnectDatabaseDialog({
       return;
     }
 
-    try {
-      const payload = {
-        db_type: form.db_type,
-        database: form.database.trim(),
-        host: selectedConfig.isFilePath
-          ? undefined
-          : form.host.trim() || "localhost",
-        port:
-          selectedConfig.isFilePath || !form.port
-            ? undefined
-            : Number(form.port),
-        user: selectedConfig.isFilePath
-          ? undefined
-          : form.user.trim() || undefined,
-        password: selectedConfig.isFilePath
-          ? undefined
-          : form.password || undefined,
-        schema_name:
-          selectedConfig.hasSchema && form.schema_name.trim()
-            ? form.schema_name.trim()
-            : undefined,
-        extra_params: {},
-        table_name: selectedTable,
-        data_name: dataName.trim(),
-      };
+    const items = checkedTables.map((table_name) => ({
+      table_name,
+      data_name: (datasetNames[table_name] || "").trim(),
+    }));
 
-      const res = await importDatabaseTable(payload).unwrap();
+    try {
+      const res = await importDatabaseTables({
+        ...connectionPayload(),
+        tables: items,
+      }).unwrap();
+
+      const result = res.data;
+      if (!result || result.total_imported === 0) {
+        const firstError = result?.failed?.[0];
+        toast({
+          title: t("importFailed"),
+          description: firstError
+            ? `${firstError.table_name}: ${firstError.error}`
+            : t("importFailed"),
+          variant: "destructive",
+          duration: 6000,
+        });
+        return;
+      }
+
+      if (result.total_failed > 0) {
+        const failedSummary = result.failed
+          .map((item) => `${item.table_name} (${item.error})`)
+          .join("; ");
+        toast({
+          title: `Đã nhập ${result.total_imported}/${result.total_requested} bảng`,
+          description: `Không thể nhập: ${failedSummary}`,
+          variant: "destructive",
+          duration: 7000,
+        });
+        setCheckedTables(result.failed.map((item) => item.table_name));
+        onSuccess?.();
+        return;
+      }
 
       toast({
         title: t("importSuccess"),
         description:
-          res.message ||
-          `Đã nhập thành công bảng '${selectedTable}' vào AutoML!`,
+          result.total_imported === 1
+            ? `Đã nhập thành công bảng '${items[0].table_name}' vào AutoML!`
+            : `Đã nhập thành công ${result.total_imported} bảng thành ${result.total_imported} tập dữ liệu trong AutoML!`,
         className: "bg-green-100 text-green-800 border border-green-300",
         duration: 4000,
       });
@@ -388,7 +423,7 @@ export default function ConnectDatabaseDialog({
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
-      console.error("Import DB table error:", err);
+      console.error("Import DB tables error:", err);
       const errorMsg =
         (err as { data?: { detail?: string; message?: string } })?.data
           ?.detail ||
@@ -588,91 +623,148 @@ export default function ConnectDatabaseDialog({
               ) : (
                 <div className="space-y-4">
                   <div className="automl-dialog-field">
-                    <Label htmlFor="select-table">
-                      {t("selectTable")}
-                    </Label>
-                    <div className="relative">
-                      <select
-                        id="select-table"
-                        value={selectedTable}
-                        onChange={(e) => {
-                          const table = e.target.value;
-                          setSelectedTable(table);
-                          // Gợi ý luôn tên dataset nếu chưa sửa hoặc đang trùng tên bảng cũ
-                          if (!dataName || dataName === selectedTable) {
-                            setDataName(table);
-                          }
-                        }}
-                        className="automl-dialog-input w-full"
-                      >
-                        {tables.map((tbl) => (
-                          <option key={tbl} value={tbl}>
-                            {tbl}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label>
+                        Chọn các bảng cần nhập ({checkedTables.length}/
+                        {tables.length})
+                      </Label>
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="ghost"
                         size="sm"
-                        onClick={handlePreviewTable}
-                        disabled={isPreviewingTable || !selectedTable}
-                        className="h-8 text-xs font-semibold"
+                        onClick={toggleAllTables}
+                        className="h-7 px-2 text-xs font-semibold"
                       >
-                        {isPreviewingTable ? (
-                          <>
-                            <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                            Đang tải cấu trúc...
-                          </>
-                        ) : (
-                          <>
-                            <Eye className="mr-1.5 h-3.5 w-3.5" />
-                            Xem trước cấu trúc & mẫu dữ liệu
-                          </>
-                        )}
+                        {checkedTables.length === tables.length
+                          ? "Bỏ chọn tất cả"
+                          : "Chọn tất cả"}
                       </Button>
-                      {tablePreview && (
-                        <span className="text-xs text-muted-foreground font-mono">
-                          {tablePreview.columns.length} cột · {tablePreview.preview_count} dòng mẫu
-                        </span>
-                      )}
                     </div>
 
-                    {tablePreview && (
-                      <div className="mt-2 rounded-xl border border-border/80 bg-muted/30 p-3 space-y-2 max-h-48 overflow-y-auto">
-                        <div className="flex flex-wrap gap-1.5">
-                          {tablePreview.columns.map((col) => (
-                            <span
-                              key={col.name}
-                              className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-0.5 text-[11px] font-mono border"
-                            >
-                              <span className="font-semibold">{col.name}</span>
-                              <span className="text-muted-foreground text-[10px]">({col.type})</span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                    <div className="mt-1.5 max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border/70 p-2.5">
+                      {tables.map((tbl) => {
+                        const isChecked = checkedTables.includes(tbl);
+                        const isThisPreviewing =
+                          isPreviewingTable && previewingTableName === tbl;
+                        return (
+                          <div
+                            key={tbl}
+                            className={`flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2 transition-colors sm:flex-nowrap ${
+                              isChecked
+                                ? "border-primary/40 bg-primary/5"
+                                : "border-border/50 bg-background"
+                            }`}
+                          >
+                            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 shrink-0"
+                                checked={isChecked}
+                                onChange={() => toggleTable(tbl)}
+                              />
+                              <span className="truncate font-mono text-xs font-semibold">
+                                {tbl}
+                              </span>
+                            </label>
 
-                  <div className="automl-dialog-field">
-                    <Label htmlFor="dataset-name">
-                      {t("datasetName")}
-                    </Label>
-                    <Input
-                      id="dataset-name"
-                      className="automl-dialog-input"
-                      value={dataName}
-                      onChange={(e) => setDataName(e.target.value)}
-                      placeholder={t("datasetNamePlaceholder")}
-                    />
-                    <p className="automl-dialog-helper text-xs text-muted-foreground mt-1">
-                      Tên tập dữ liệu sẽ hiển thị trong danh sách &quot;Bộ dữ liệu của tôi&quot; sau khi nhập.
+                            <Input
+                              className="automl-dialog-input h-8 w-full text-xs sm:w-48"
+                              value={datasetNames[tbl] ?? tbl}
+                              disabled={!isChecked}
+                              onChange={(e) =>
+                                updateDatasetName(tbl, e.target.value)
+                              }
+                              placeholder={t("datasetNamePlaceholder")}
+                              aria-label={`Dataset name for ${tbl}`}
+                            />
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handlePreviewTable(tbl)}
+                              disabled={isPreviewingTable}
+                              className="h-8 shrink-0 px-2.5 text-xs font-semibold"
+                            >
+                              {isThisPreviewing ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <>
+                                  <Eye className="mr-1 h-3.5 w-3.5" />
+                                  Xem trước
+                                </>
+                              )}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <p className="automl-dialog-helper mt-1.5 text-xs text-muted-foreground">
+                      Mỗi bảng được chọn sẽ được nhập thành một tập dữ liệu riêng trong &quot;Bộ dữ liệu của tôi&quot;. Bạn có thể sửa tên từng tập dữ liệu ở ô bên cạnh.
                     </p>
                   </div>
+
+                  {tablePreview && (
+                    <div className="rounded-xl border border-border/80 bg-muted/30 p-3 space-y-2 max-h-48 overflow-y-auto">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono font-semibold">
+                          Xem trước: {tablePreview.table_name}
+                        </span>
+                        <span className="text-muted-foreground font-mono">
+                          {tablePreview.columns.length} cột ·{" "}
+                          {tablePreview.preview_count} dòng mẫu
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {tablePreview.columns.map((col) => (
+                          <span
+                            key={col.name}
+                            className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-0.5 text-[11px] font-mono border"
+                          >
+                            <span className="font-semibold">{col.name}</span>
+                            <span className="text-muted-foreground text-[10px]">
+                              ({col.type})
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                      {tablePreview.preview_data.length > 0 && (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-[11px] font-mono">
+                            <thead>
+                              <tr>
+                                {tablePreview.columns.map((col) => (
+                                  <th
+                                    key={col.name}
+                                    className="whitespace-nowrap px-2 py-1 text-left font-semibold"
+                                  >
+                                    {col.name}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tablePreview.preview_data.map((row, i) => (
+                                <tr key={i} className="border-t border-border/60">
+                                  {tablePreview.columns.map((col) => (
+                                    <td
+                                      key={col.name}
+                                      className="whitespace-nowrap px-2 py-1"
+                                    >
+                                      {row[col.name] == null
+                                        ? "—"
+                                        : String(row[col.name])}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -726,8 +818,8 @@ export default function ConnectDatabaseDialog({
                 disabled={
                   isImporting ||
                   tables.length === 0 ||
-                  !selectedTable ||
-                  !dataName.trim()
+                  checkedTables.length === 0 ||
+                  hasMissingDatasetName
                 }
               >
                 {isImporting ? (
@@ -738,7 +830,9 @@ export default function ConnectDatabaseDialog({
                 ) : (
                   <>
                     <Table2 className="mr-1.5 h-4 w-4" />
-                    {t("importBtn")}
+                    {checkedTables.length > 1
+                      ? `Nhập ${checkedTables.length} bảng vào AutoML`
+                      : t("importBtn")}
                   </>
                 )}
               </Button>

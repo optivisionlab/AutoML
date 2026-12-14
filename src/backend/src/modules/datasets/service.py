@@ -31,6 +31,10 @@ from src.modules.datasets.schemas import (
     DatabaseConnection,
     TableInfoRequest,
     ImportTableRequest,
+    TableImportItem,
+    ImportMultipleTablesRequest,
+    TableImportFailure,
+    ImportMultipleTablesResponse,
     ProblemMetricsResponse
 )
 from src.modules.datasets.repository import DatasetRepository
@@ -648,28 +652,7 @@ class DatasetService:
             return adapter.get_tables()
 
     @staticmethod
-    def _read_database_table_info(config: DatabaseConfig, table_name: str, limit: int) -> dict[str, Any]:
-        with DatabaseAdapterFactory.create(config) as adapter:
-            schema_info = adapter.get_table_schema(table_name)
-            df = adapter.fetch_table_to_dataframe(table_name=table_name, limit=limit)
-
-        # NaN / NaT / None are not JSON serializable
-        preview = [
-            {key: (None if pd.isna(value) else value) for key, value in row.items()}
-            for row in df.to_dict(orient="records")
-        ]
-        return {
-            "table_name": table_name,
-            "columns": schema_info.get("columns", []),
-            "preview_data": preview,
-            "preview_count": len(preview),
-        }
-
-    @staticmethod
-    def _read_database_table_to_parquet(config: DatabaseConfig, table_name: str, limit: int) -> io.BytesIO:
-        with DatabaseAdapterFactory.create(config) as adapter:
-            df = adapter.fetch_table_to_dataframe(table_name=table_name, limit=limit)
-
+    def _dataframe_to_parquet_bytes(df: pd.DataFrame, table_name: str) -> io.BytesIO:
         if df.empty:
             raise ValueError(f"Table '{table_name}' is empty.")
 
@@ -678,6 +661,55 @@ class DatasetService:
         df.to_parquet(buffer, index=False)
         buffer.seek(0)
         return buffer
+
+    @staticmethod
+    def _read_database_table_info(config: DatabaseConfig, table_name: str, limit: int) -> dict[str, Any]:
+        with DatabaseAdapterFactory.create(config) as adapter:
+            df = adapter.fetch_table_to_dataframe(table_name, limit=limit)
+            columns = adapter.get_table_schema(table_name).get("columns", [])
+
+        # NaN / NaT / None are not JSON serializable
+        preview = [
+            {key: (None if pd.isna(value) else value) for key, value in row.items()}
+            for row in df.to_dict(orient="records")
+        ]
+        return {
+            "table_name": table_name,
+            "columns": columns,
+            "preview_data": preview,
+            "preview_count": len(preview),
+        }
+
+    @staticmethod
+    def _read_database_table_to_parquet(config: DatabaseConfig, table_name: str, limit: int) -> io.BytesIO:
+        with DatabaseAdapterFactory.create(config) as adapter:
+            df = adapter.fetch_table_to_dataframe(table_name, limit=limit)
+        return DatasetService._dataframe_to_parquet_bytes(df, table_name)
+
+    @staticmethod
+    def _read_multiple_database_tables(
+        config: DatabaseConfig,
+        tables: list[TableImportItem],
+        limit: int,
+    ) -> tuple[list[tuple[TableImportItem, io.BytesIO]], list[TableImportFailure]]:
+        ready: list[tuple[TableImportItem, io.BytesIO]] = []
+        failed: list[TableImportFailure] = []
+        with DatabaseAdapterFactory.create(config) as adapter:
+            adapter.test_connection()
+            for item in tables:
+                try:
+                    df = adapter.fetch_table_to_dataframe(item.table_name, limit=limit)
+                    buffer = DatasetService._dataframe_to_parquet_bytes(df, item.table_name)
+                    ready.append((item, buffer))
+                except (DatabaseAdapterError, ValueError) as exc:
+                    failed.append(
+                        TableImportFailure(
+                            table_name=item.table_name,
+                            data_name=item.data_name,
+                            error=str(exc),
+                        )
+                    )
+        return ready, failed
 
     @staticmethod
     async def _run_database_call(func, *args) -> Any:
@@ -714,7 +746,6 @@ class DatasetService:
             payload.table_name,
             limit
         )
-
         return await self._persist_parquet_dataset(
             current_user=current_user,
             parquet_buffer=parquet_buffer,
@@ -796,6 +827,47 @@ class DatasetService:
         inserted_doc["_id"] = str(inserted_doc["_id"])
 
         return DatasetResponse(**inserted_doc)
+
+    async def import_database_tables(
+        self,
+        current_user: dict,
+        payload: ImportMultipleTablesRequest,
+        limit: int = 50000,
+    ) -> ImportMultipleTablesResponse:
+        ready, failed = await self._run_database_call(
+            self._read_multiple_database_tables,
+            payload.to_config(),
+            payload.tables,
+            limit,
+        )
+
+        imported: list[DatasetResponse] = []
+        for item, buffer in ready:
+            try:
+                dataset = await self._persist_parquet_dataset(
+                    current_user=current_user,
+                    parquet_buffer=buffer,
+                    data_name=item.data_name,
+                    description=item.description,
+                    public=item.public,
+                )
+                imported.append(dataset)
+            except Exception as exc:
+                failed.append(
+                    TableImportFailure(
+                        table_name=item.table_name,
+                        data_name=item.data_name,
+                        error=getattr(exc, "detail", None) or str(exc) or type(exc).__name__,
+                    )
+                )
+
+        return ImportMultipleTablesResponse(
+            imported=imported,
+            failed=failed,
+            total_requested=len(payload.tables),
+            total_imported=len(imported),
+            total_failed=len(failed),
+        )
 
     async def find_dataset(self, dataset_id: str) -> DatasetResponse | None:
         """Dataset theo _id (đối soát lần nhập trước) - None nếu chưa có."""

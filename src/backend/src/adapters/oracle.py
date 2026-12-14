@@ -3,6 +3,7 @@ from urllib.parse import quote_plus
 
 # Third-party Libraries
 from sqlalchemy import create_engine
+from sqlalchemy.dialects.oracle.oracledb import OracleDialect_oracledb
 from sqlalchemy.engine import Engine
 
 # Local Libraries
@@ -11,6 +12,8 @@ from src.adapters.base import BaseDatabaseAdapter, DatabaseConfig
 
 class OracleAdapter(BaseDatabaseAdapter):
     """Oracle Database adapter (oracledb)."""
+
+    _identifier_preparer = OracleDialect_oracledb().identifier_preparer
 
     def __init__(self, config: DatabaseConfig):
         super().__init__(config)
@@ -43,11 +46,12 @@ class OracleAdapter(BaseDatabaseAdapter):
         return "SELECT 1 FROM DUAL"
 
     def quote_identifier(self, identifier: str) -> str:
-        escaped = identifier.replace('"', '""')
-        return f'"{escaped}"'
+        # Delegate to SQLAlchemy's Oracle preparer so reflected lowercase names
+        # (stored uppercase in Oracle) stay unquoted while mixed-case, reserved,
+        # or special-character identifiers are double-quoted and escaped.
+        return self._identifier_preparer.quote(identifier)
 
     def build_select_query(self, table_name: str, limit: int = 50000) -> str:
         """Oracle 12c+ uses FETCH FIRST n ROWS ONLY instead of LIMIT."""
         safe_table = self.get_full_table_name(table_name)
         return f"SELECT * FROM {safe_table} FETCH FIRST {int(limit)} ROWS ONLY"
-
