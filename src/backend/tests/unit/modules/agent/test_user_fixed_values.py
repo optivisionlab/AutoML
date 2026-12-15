@@ -95,6 +95,17 @@ def test_metric_the_user_named_is_not_swapped(make_session):
     assert swapped["user_fixed"] == {"metric_sort": "accuracy"}
 
 
+def test_user_fixed_refusal_shows_no_config_card(make_session):
+    # Lời từ chối của lớp chặn là chỉ dẫn viết cho LLM, không phải lỗi config: không lộ ra thẻ cấu hình.
+    api = TableBackend(["x", "y"], {"regression": ["y"]})
+    session = make_session(api, "Tạo cấu hình regression cho dataset-1, target y, feature x, metric accuracy, "
+                                "random_search, max_time 300. Không tự đổi metric và chưa train.")
+    events = []
+    session.events.subscribe(events.append)
+    assert _submit(session, "y", ["x"], "r2", "regression")["user_fixed"] == {"metric_sort": "accuracy"}
+    assert [e for e in events if e["type"] == "config_checked"] == []
+
+
 def test_problem_type_the_user_named_is_not_swapped(make_session):
     api = TableBackend(["x", "y"], {"regression": ["y"], "classification": ["y"]})
     session = make_session(api, "Tạo cấu hình regression cho dataset-1, target y, feature x, metric accuracy, "

@@ -402,6 +402,25 @@ def test_invalid_config_never_enters_handoff(session):
     assert session.api.training_calls == []
 
 
+def test_invalid_config_still_shows_its_errors(session):
+    session.api.get_dataset_features = lambda *_: {"x": False, "y": False}
+    events = []
+    session.events.subscribe(events.append)
+    session.team.submit_config(session.api, "dataset-1", "y", ["x"], "accuracy", "classification")
+    checked = [e for e in events if e["type"] == "config_checked"]
+    assert len(checked) == 1 and checked[0]["ok"] is False and checked[0]["errors"]
+
+
+def test_unchosen_target_refusal_shows_no_config_card(session):
+    # Lời từ chối của lớp chặn là chỉ dẫn viết cho LLM, không phải lỗi config: không lộ ra thẻ cấu hình.
+    session.api.get_dataset_features = lambda _id, kind: {"x": True, "y": kind == "classification"}
+    events = []
+    session.events.subscribe(events.append)
+    prepared = session.team.submit_config(session.api, "dataset-1", "y", ["x"], "accuracy", "classification")
+    assert prepared["ok"] is False and "chưa chọn cột mục tiêu" in prepared["error"]
+    assert [e for e in events if e["type"] == "config_checked"] == []
+
+
 def test_unchosen_target_is_blocked_when_dataset_has_several(session):
     session.api.get_dataset_features = lambda _id, kind: {"x": True, "y": kind == "classification"}
     # Tên cột chỉ nằm trong dòng sự kiện hệ thống chèn vào, người dùng chưa nói.
@@ -4448,6 +4467,24 @@ def test_tool_budget_refusal_skips_the_tool_but_answers_it():
     assert answer == "xong" and ran == ["t1"]
     refused = json.loads([m for m in messages if m["role"] == "tool"][1]["content"])
     assert refused["ok"] is False and refused["error"] == "hết lượt gọi tool"
+
+
+@pytest.mark.parametrize("guarded, shown", [(True, None), (False, "KHÔNG làm X: báo Manager")])
+def test_guard_refusal_reaches_the_llm_but_not_the_ui(guarded, shown):
+    events = []
+    result = {"ok": False, "error": "KHÔNG làm X: báo Manager"}
+    if guarded:
+        result[agent_openai.GUARD_KEY] = True
+    llm = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=Mock(side_effect=[
+        response(tool="t1"), response("xong")]))))
+    messages = [{"role": "user", "content": "x"}]
+    agent_openai.run_tool_loop(
+        llm, "m", messages, [agent_openai._tool("t1", "d")], {"t1": lambda api: result}, None,
+        agent_openai._new_usage(), emit=lambda type, **data: events.append({"type": type, **data}))
+    call = next(e for e in events if e["type"] == "tool_call")
+    assert call["ok"] is False and call["error"] == shown
+    sent = json.loads(next(m for m in messages if m["role"] == "tool")["content"])
+    assert sent["error"] == "KHÔNG làm X: báo Manager"
 
 
 def test_session_caps_tool_calls_per_turn(session, monkeypatch):
