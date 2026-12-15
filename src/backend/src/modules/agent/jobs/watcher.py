@@ -16,6 +16,7 @@ FULL_CHECK_EVERY lần một.
 """
 
 # Standard libraries
+import copy
 import logging
 import threading
 import time
@@ -48,6 +49,10 @@ MAX_QUEUED_SECONDS = 2 * 60 * 60
 # hứa tự kích hoạt) và theo dõi lại khi có token mới; trong lúc chờ thì giãn nhịp hỏi tới MAX_BACKOFF_SECONDS.
 AUTH_LOST_AFTER_SECONDS = 15 * 60
 MAX_BACKOFF_SECONDS = 300
+# Ghi tbl_AgentWatch lỗi vì chính bản ghi (không phải mất kết nối / circuit mở - những lỗi đó store trả False và lệnh
+# được ghi lại mãi): thử lại tối đa chừng này lần rồi bỏ lệnh, không để một bản ghi hỏng chặn các lệnh khác, giữ phiên
+# trong RAM và ghi log lỗi mãi.
+MAX_STORE_WRITE_FAILURES = 5
 _TIMEOUT_ERRORS = {
     "deadline": "Quá thời gian chờ mà job chưa kết thúc. Hỏi lại sau để xem trạng thái.",
     "queued": (
@@ -240,10 +245,19 @@ class JobWatcher:
         # Job được theo dõi LẠI (sau mất đăng nhập / restart): nếu lần hỏi đầu thấy job đã xong thì nó xong lúc
         # không ai theo dõi - lời hứa tự kích hoạt thành thẻ xác nhận, không tự kích hoạt muộn.
         self._resumed: set[str] = set()
-        # Lưu trạng thái theo dõi qua restart (watch_store.WatchStore); None = chỉ trong RAM.
+        # Lưu trạng thái theo dõi qua restart (MongoDB tbl_AgentWatch, xem watch_store); None = chỉ trong RAM.
         self._store = None
         self._owner: str | None = None
         self._session_id: str | None = None
+        # Lệnh ghi store còn chờ: job_id -> (op "save" | "remove", bản ghi, thế hệ). Đổi dưới self._lock (chỉ RAM);
+        # ghi thật ở flush_store, NGOÀI self._lock - MongoDB chậm không được chặn ai đọc trạng thái watcher (event
+        # loop đọc nó ở hello của /events, _sweep đọc nó khi giữ _LOAD_LOCK). Ghi lỗi / bị bỏ qua (circuit mở) thì lệnh
+        # ở lại đây và được ghi lại sau (nhịp hỏi kế tiếp, lần lưu phiên); thế hệ mới nhất thắng.
+        self._dirty: dict[str, tuple[str, dict | None, int]] = {}
+        self._write_failures: dict[str, int] = {}     # job_id -> số lần lệnh đang chờ của nó ghi lỗi
+        self._generation = 0
+        # Mỗi lúc một lần ghi store, theo thứ tự (không bao giờ giữ khi đang giữ self._lock).
+        self._store_lock = threading.Lock()
         self._lock = threading.Lock()
         self._stopped = threading.Event()
 
@@ -299,7 +313,7 @@ class JobWatcher:
                 # Lời hứa đang chờ đã hết hiệu lực khi hết giờ: theo dõi lại KHÔNG tự sống lại ("off"),
                 # nhưng người dùng yêu cầu lại thì bật được (team.watch_job đặt mốc cho lời mới).
                 self._auto[job_id] = "off"
-            self._persist_locked(job_id)
+            self._queue_save_locked(job_id)
             # Phát job_watch TRƯỚC khi thread chạy: thread có thể phát ngay job_watch_warning /
             # job_status, và frontend phải thấy "bắt đầu theo dõi" trước mọi sự kiện của job.
             self._emit(
@@ -308,6 +322,7 @@ class JobWatcher:
                 auto_activate_constraints=self._constraints_locked(job_id),
             )
             thread.start()
+        self.flush_store()
         return True
 
     def auto_activate(self, job_id: str) -> bool:
@@ -368,12 +383,13 @@ class JobWatcher:
             self._auto[job_id] = "pending" if enabled else "cancelled"
             if enabled and constraints:
                 self._added_constraints[job_id] = _merge_constraints(self._added_constraints.get(job_id) or [], constraints)
-            self._persist_locked(job_id)
+            self._queue_save_locked(job_id)
             # Phát trong khoá: thứ tự sự kiện khớp thứ tự đổi trạng thái.
             self._emit(
                 "auto_activate_changed", agent="operation-agent", job_id=job_id, enabled=bool(enabled),
                 auto_activate_constraints=self._constraints_locked(job_id),
             )
+        self.flush_store()
         return "ok"
 
     def activate_promised(
@@ -480,35 +496,104 @@ class JobWatcher:
         with self._lock:
             self._store, self._owner, self._session_id = store, owner, session_id
 
-    def _persist_locked(self, job_id: str) -> None:
-        """Ghi bản ghi theo dõi của job (gọi khi ĐANG giữ self._lock). Lỗi ghi chỉ log, không làm hỏng việc theo dõi."""
+    def _queue_save_locked(self, job_id: str) -> None:
+        """
+        (Đang giữ self._lock) Bản ghi theo dõi MỚI NHẤT của job cần lưu - chỉ chụp trong RAM; người gọi ghi bằng
+        flush_store() SAU KHI nhả khoá.
+        """
         if self._store is None:
             return
-        record = {
+        record = copy.deepcopy({
             **(self._watch_args.get(job_id) or {}),
             "auto_state": self._auto.get(job_id),
             "added_constraints": self._added_constraints.get(job_id) or [],
             "paused": job_id in self._paused,
-        }
+        })
+        self._generation += 1
+        self._dirty[job_id] = ("save", record, self._generation)
+        self._write_failures.pop(job_id, None)
+
+    def _queue_remove_locked(self, job_id: str) -> None:
+        """(Đang giữ self._lock) Bản ghi của job cần xoá; thay mọi lệnh lưu còn chờ của job đó."""
+        if self._store is None:
+            return
+        self._generation += 1
+        self._dirty[job_id] = ("remove", None, self._generation)
+        self._write_failures.pop(job_id, None)
+
+    def flush_store(self, blocking: bool = True) -> bool:
+        """
+        Ghi các lệnh lưu / xoá còn chờ xuống store, NGOÀI self._lock, mỗi lúc một lần ghi (self._store_lock) - một lệnh
+        cũ đang ghi dở không đè được lệnh mới hơn của cùng job, và bản ghi đã xoá không sống lại: lệnh chỉ rời hàng
+        chờ khi chưa có lệnh mới hơn thay nó. Store trả False (MongoDB không phản hồi / circuit mở) thì dừng lượt ghi
+        này, mọi lệnh còn lại chờ lần sau. Store raise thì log, ghi tiếp các lệnh khác; lệnh đó thử lại ở lần sau, tối
+        đa MAX_STORE_WRITE_FAILURES lần. Không raise.
+
+        blocking=False: đang có lượt ghi khác thì bỏ qua (nhịp hỏi của thread theo dõi không phải chờ MongoDB).
+        Returns:
+            True khi không còn lệnh nào chờ.
+        """
+        if not self._store_lock.acquire(blocking=blocking):
+            return False
         try:
-            self._store.save(self._owner, job_id, self._session_id, record)
-        except Exception:  # noqa: BLE001
-            log_exception(_log, "lưu trạng thái theo dõi job %s lỗi", job_id)
+            with self._lock:
+                store, owner, session_id = self._store, self._owner, self._session_id
+                pending = sorted(self._dirty.items(), key=lambda item: item[1][2])
+            for job_id, (op, record, generation) in pending:
+                try:
+                    if op == "save":
+                        written = store.save(owner, job_id, session_id, record) is not False
+                    else:
+                        written = store.remove(owner, job_id) is not False
+                except Exception:  # noqa: BLE001 - lỗi ghi không làm hỏng việc theo dõi: giữ lệnh, ghi lại sau
+                    log_exception(_log, "ghi trạng thái theo dõi job %s lỗi (%s)", job_id, op)
+                    self._write_failed(job_id, generation)
+                    continue
+                if not written:
+                    break
+                with self._lock:
+                    if job_id in self._dirty and self._dirty[job_id][2] == generation:
+                        del self._dirty[job_id]
+                        self._write_failures.pop(job_id, None)
+        finally:
+            self._store_lock.release()
+        with self._lock:
+            return not self._dirty
+
+    def _write_failed(self, job_id: str, generation: int) -> None:
+        """Lệnh `generation` của job ghi lỗi: giữ để ghi lại, quá MAX_STORE_WRITE_FAILURES lần thì bỏ."""
+        with self._lock:
+            if job_id not in self._dirty or self._dirty[job_id][2] != generation:
+                return      # đã có lệnh mới hơn thay: lệnh mới đếm lại từ đầu
+            failures = self._write_failures.get(job_id, 0) + 1
+            if failures < MAX_STORE_WRITE_FAILURES:
+                self._write_failures[job_id] = failures
+                return
+            del self._dirty[job_id]
+            self._write_failures.pop(job_id, None)
+        _log.error("watch_store_error job=%s: bỏ lệnh ghi trạng thái theo dõi sau %d lần lỗi", job_id, failures)
+
+    def _flush_if_dirty(self) -> None:
+        """Nhịp hỏi của thread theo dõi: ghi lại lệnh còn chờ (nếu có, và không ai đang ghi)."""
+        with self._lock:
+            dirty = bool(self._dirty)
+        if dirty:
+            self.flush_store(blocking=False)
 
     def _forget(self, job_id: str) -> None:
         """Job đã có kết quả cuối (hoặc hết hạn theo dõi): xoá bản ghi; job tạm dừng vì mất đăng nhập thì giữ."""
         with self._lock:
             if self._store is None or job_id in self._paused:
                 return
-            try:
-                self._store.remove(self._owner, job_id)
-            except Exception:  # noqa: BLE001
-                log_exception(_log, "xoá trạng thái theo dõi job %s lỗi", job_id)
+            self._queue_remove_locked(job_id)
+        self.flush_store()
 
     def resume(self, records: list[dict]) -> list[str]:
         """
         Theo dõi lại các job từ bản ghi đã lưu (phiên trước của cùng chủ đã chết, hoặc server vừa restart): khôi
-        phục trạng thái tự kích hoạt và điều kiện thêm, rồi watch. Job đang được theo dõi thì bỏ qua.
+        phục trạng thái tự kích hoạt và điều kiện thêm, rồi watch. Job đang được theo dõi thì bỏ qua; job watcher
+        này đã theo dõi tới kết quả cuối / hết hạn cũng bỏ qua (bản ghi đọc trước lúc đó là bản cũ - theo dõi lại sẽ
+        báo job lần hai). Chỉ job đang tạm dừng vì mất đăng nhập mới được theo dõi lại.
         """
         started = []
         for record in records:
@@ -517,7 +602,7 @@ class JobWatcher:
                 continue
             with self._lock:
                 thread = self._threads.get(job_id)
-                if thread is not None and thread.is_alive():
+                if thread is not None and (thread.is_alive() or job_id not in self._paused):
                     continue
                 if record.get("auto_state"):
                     self._auto[job_id] = record["auto_state"]
@@ -573,6 +658,8 @@ class JobWatcher:
         }
 
         while not self._stopped.is_set():
+            # Lệnh ghi tbl_AgentWatch chưa ghi được (MongoDB lỗi / circuit mở) ghi lại ở mỗi nhịp hỏi.
+            self._flush_if_dirty()
             # Bọc cả lần hỏi: một lỗi ngoài dự kiến (bản ghi job dị dạng, client
             # đã đóng...) không được giết thread trong im lặng - thread chết thì
             # job biến khỏi active() và người dùng không bao giờ được báo.
@@ -708,7 +795,8 @@ class JobWatcher:
                 # TẠM DỪNG, không phải hết hạn: lời hứa tự kích hoạt giữ nguyên, theo dõi lại khi có token mới.
                 with self._lock:
                     self._paused.add(job_id)
-                    self._persist_locked(job_id)
+                    self._queue_save_locked(job_id)
+                self.flush_store()
                 summary = {"job_id": job_id, "status": state["last_status"], "reason": "auth_lost",
                            "error": _TIMEOUT_ERRORS["auth_lost"]}
                 emit("job_watch_timeout", level="WARNING", **summary)

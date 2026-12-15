@@ -18,11 +18,13 @@ MỘT hành động cụ thể (loại, job / config, điều kiện) chứ khô
 """
 
 # Standard libraries
+import copy
+import hashlib
 import hmac
 import secrets
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 # Local modules
 from src.config.settings import settings
@@ -172,6 +174,43 @@ class PendingActions:
         with self._lock:
             for action in self._waiting_locked():
                 self._resolve_locked(action, "superseded", error=reason)
+
+    def snapshot(self) -> list[dict]:
+        """
+        Thẻ của phiên dưới dạng dict thuần JSON để lưu DB. KHÔNG có `token` gốc và `api`; thay bằng
+        `token_sha256` (chỉ để đối chiếu / điều tra - nạp lại sẽ cấp token mới).
+        """
+        with self._lock:
+            items = []
+            for action in sorted(self._actions.values(), key=lambda a: a.created_at):
+                item = {f.name: copy.deepcopy(getattr(action, f.name)) for f in fields(action)
+                        if f.name not in ("api", "token")}
+                item["token_sha256"] = hashlib.sha256(action.token.encode()).hexdigest()
+                items.append(item)
+            return items
+
+    def restore(self, items: list[dict], now: float, api=None) -> None:
+        """
+        Nạp lại thẻ từ `snapshot()` (mở lại phiên cũ). Không phát sự kiện nào. Thẻ pending còn hạn nhận token MỚI
+        (token cũ không còn ai giữ nên bị từ chối); pending quá hạn thành `expired`; thẻ đã xử lý giữ nguyên.
+        `api`: client của phiên hiện tại, gắn lại cho mọi thẻ như lúc đề nghị.
+        """
+        names = {f.name for f in fields(PendingAction)} - {"api", "token"}
+        restored: dict[str, PendingAction] = {}
+        for item in items or []:
+            data = {k: copy.deepcopy(v) for k, v in item.items() if k in names}
+            action = PendingAction(token=secrets.token_urlsafe(24), api=api, **data)
+            if action.status == "pending" and action.expires_at < now:
+                action.status = "expired"
+                action.error = "Hết hạn xác nhận."
+            elif action.status == "executing":
+                # Tiến trình đang chạy việc này đã mất cùng lần khởi động lại: thẻ sẽ không bao giờ tự kết thúc.
+                action.status = "failed"
+                action.error = ("Việc này bị gián đoạn do máy chủ khởi động lại - kết quả chưa rõ, "
+                                "hãy kiểm tra lại trước khi làm lại.")
+            restored[action.action_id] = action
+        with self._lock:
+            self._actions = restored
 
     # ------------------------------------------------------------------ nội bộ
 

@@ -15,6 +15,9 @@ job huấn luyện chạy nền hàng giờ. Hai luồng sự kiện:
 
 Dùng POST thay vì EventSource (GET) để gửi token trong body chứ không phải trên
 URL - URL hay bị ghi vào log.
+
+Lịch sử phiên (thanh bên): GET /sessions, GET /sessions/{id}, GET /sessions/{id}/events, PATCH và DELETE
+/sessions/{id} - token ở header Authorization: Bearer, xem cuối file.
 """
 
 # Standard libraries
@@ -22,9 +25,10 @@ import asyncio
 import json
 import logging
 import time
+from typing import Annotated
 
 # Third party libraries
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from fastapi.responses import StreamingResponse
 
 # Local modules
@@ -32,7 +36,8 @@ from src.modules.agent import service, uploads
 from src.modules.agent.clients import providers
 from src.modules.agent.engine.actions import ActionError
 from src.modules.agent.schemas import (
-    AutoActivateRequest, CancelRequest, ChatRequest, ChatResponse, ConfirmRequest, EventsRequest, TokenRequest,
+    AutoActivateRequest, CancelRequest, ChatRequest, ChatResponse, ConfirmRequest, EventsRequest, RenameRequest,
+    SessionEvents, SessionList, SessionSummary, TokenRequest,
 )
 
 
@@ -84,9 +89,10 @@ async def _wait_events(bus, after: int, timeout: float) -> list[dict]:
 @router.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest) -> ChatResponse:
     owner = await service._resolve_owner(request.access_token)
-    session_id, session = service._get_session(request.session_id, request.access_token, owner)
-    # shield: request bị huỷ thì lượt vẫn chạy nốt (như luồng SSE), không bị huỷ giữa hàng đợi.
-    return await asyncio.shield(service._start_turn(session_id, service._sessions[session_id], request.message, request.turn_id))
+    # Phiên được cầm từ lúc lấy ra tới khi request xong: không bị đẩy khỏi RAM trước khi lượt giữ turn_lock.
+    async with service._in_use(request.session_id, owner, request.access_token, create=True) as (session_id, entry):
+        # shield: request bị huỷ thì lượt vẫn chạy nốt (như luồng SSE), không bị huỷ giữa hàng đợi.
+        return await asyncio.shield(service._start_turn(session_id, entry, request.message, request.turn_id))
 
 
 def _sse(event: str, data: dict, event_id: int | None = None) -> str:
@@ -109,18 +115,19 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
     sự kiện `reply` (cùng nội dung ChatResponse) hoặc `error` ở cuối.
     """
     owner = await service._resolve_owner(request.access_token)
-    session_id, session = service._get_session(request.session_id, request.access_token, owner)
-    entry = service._sessions[session_id]
-    start = session.events.last_seq
-    # Phát lại sự kiện frontend chưa nhận - chỉ khi vẫn là phiên cũ của nó (phiên
-    # mới thì seq của frontend thuộc phiên khác, không so được).
-    replay_from = start
-    if request.after is not None and request.session_id == session_id:
-        replay_from = max(0, min(start, request.after))
+    # Phiên được cầm tới khi lượt đã giữ turn_lock: không bị đẩy khỏi RAM giữa chừng.
+    async with service._in_use(request.session_id, owner, request.access_token, create=True) as (session_id, entry):
+        session = entry.session
+        start = session.events.last_seq
+        # Phát lại sự kiện frontend chưa nhận - chỉ khi vẫn là phiên cũ của nó (phiên
+        # mới thì seq của frontend thuộc phiên khác, không so được).
+        replay_from = start
+        if request.after is not None and request.session_id == session_id:
+            replay_from = max(0, min(start, request.after))
 
-    # Bắt đầu lượt NGAY, không đợi luồng SSE được đọc: phiên đang bận thì trả 409
-    # thẳng, và client ngắt trước khi đọc luồng thì lượt vẫn chạy và nhả khoá.
-    turn = service._start_turn(session_id, entry, request.message, request.turn_id)
+        # Bắt đầu lượt NGAY, không đợi luồng SSE được đọc: phiên đang bận thì trả 409
+        # thẳng, và client ngắt trước khi đọc luồng thì lượt vẫn chạy và nhả khoá.
+        turn = service._start_turn(session_id, entry, request.message, request.turn_id)
     # Frontend ngắt giữa chừng thì lượt chat vẫn chạy nốt và vào lịch sử;
     # đọc exception để asyncio không cảnh báo "never retrieved".
     turn.add_done_callback(lambda task: task.cancelled() or task.exception())
@@ -164,16 +171,17 @@ async def background_events(request: EventsRequest, http: Request) -> StreamingR
     token mới nhất - đó là cách token tới được watcher đang theo dõi job hàng giờ.
     """
     owner = await service._resolve_owner(request.access_token)
-    entry = service._find_entry(request.session_id, owner)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
-
-    entry.touched = time.time()
-    service._refresh_token(entry.session, request.access_token)
+    # Mở phiên từ thanh bên sau restart: phiên chỉ còn trong MongoDB thì nạp vào RAM (404: không có / của người khác).
+    async with service._in_use(request.session_id, owner, request.access_token) as (_, entry):
+        # Ngoài event loop: theo dõi lại job tạm dừng sẽ ghi tbl_AgentWatch (MongoDB).
+        await service._off_loop(service._refresh_token, entry.session, request.access_token)
     bus = entry.session.events
 
     async def stream():
-        last = request.after
+        current = bus.last_seq
+        # Nếu server vừa crash rồi nạp lại phiên, seq đã lưu có thể thấp hơn `after` mà tab đang mở từng thấy: lùi mốc
+        # đọc về `current` (như /chat/stream) để không bỏ qua các sự kiện mới phát ngay sau `hello`.
+        last = max(0, min(current, request.after))
         deadline = time.monotonic() + EVENTS_STREAM_SECONDS
         # Mốc seq hiện tại của phiên: frontend vừa tải lại trang mà chưa phát lại được lịch sử
         # biết những sự kiện có seq <= mốc này là CŨ (chỉ cập nhật job, không báo lại). Kèm job
@@ -181,7 +189,7 @@ async def background_events(request: EventsRequest, http: Request) -> StreamingR
         # khỏi bộ đệm, thẻ job vẫn phải dựng lại được (kèm nút huỷ).
         watcher = entry.session.watcher
         yield _sse("hello", {
-            "last_seq": bus.last_seq, "watching": watcher.active(), "auto_activate": watcher.auto_activate_map(),
+            "last_seq": current, "watching": watcher.active(), "auto_activate": watcher.auto_activate_map(),
             # Điều kiện sẽ kiểm trước khi tự kích hoạt (rỗng = bất kể điểm) - thẻ job hiện đúng.
             "auto_activate_constraints": watcher.auto_activate_constraints_map(),
             # Lượt đang chạy: trang vừa tải lại không biết turn_id của nó - phải chờ kết quả.
@@ -272,11 +280,8 @@ async def update_token(request: TokenRequest) -> dict:
     giữa lượt chính là mục đích; lượt chat đọc token mỗi lần gọi API.
     """
     owner = await service._resolve_owner(request.access_token)
-    entry = service._find_entry(request.session_id, owner)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
-    entry.touched = time.time()
-    service._refresh_token(entry.session, request.access_token)
+    async with service._in_use(request.session_id, owner, request.access_token) as (_, entry):
+        await service._off_loop(service._refresh_token, entry.session, request.access_token)
     return {"ok": True}
 
 
@@ -287,14 +292,15 @@ async def auto_activate(request: AutoActivateRequest) -> dict:
     Không chờ turn_lock: đổi ý giữa lúc agent đang trả lời vẫn phải có hiệu lực ngay.
     """
     owner = await service._resolve_owner(request.access_token)
-    entry = service._find_entry(request.session_id, owner)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
-    entry.touched = time.time()
+    async with service._in_use(request.session_id, owner, request.access_token) as (_, entry):
+        return await _auto_activate(entry, request)
+
+
+async def _auto_activate(entry, request: AutoActivateRequest) -> dict:
     # Token vừa được xác minh là mới nhất: watcher dùng nó khi kích hoạt (token cũ có thể đã hết hạn).
-    service._refresh_token(entry.session, request.access_token)
-    # Cùng một đường (có khoá) với tool set_auto_activate; ghi mốc huỷ và báo Manager ở lượt sau.
-    outcome = entry.session.team.change_auto_activate(request.job_id, request.enabled, by_button=True)
+    await service._off_loop(service._refresh_token, entry.session, request.access_token)
+    # shield: client ngắt giữa chừng thì việc đổi và ghi vẫn chạy nốt.
+    outcome = await asyncio.shield(service._off_loop(_change_auto_activate, entry, request))
     if outcome == "in_progress":
         raise HTTPException(status_code=409, detail="Model đang được kích hoạt - không huỷ được nữa.")
     if outcome == "finished":
@@ -302,6 +308,17 @@ async def auto_activate(request: AutoActivateRequest) -> dict:
     if outcome != "ok":
         raise HTTPException(status_code=404, detail="Job không còn được theo dõi trong phiên này.")
     return {"ok": True, "job_id": request.job_id, "auto_activate": request.enabled}
+
+
+def _change_auto_activate(entry, request: AutoActivateRequest) -> str:
+    """
+    Đổi tự kích hoạt rồi ghi phiên. Chạy ngoài event loop: watcher ghi trạng thái mới vào tbl_AgentWatch (MongoDB).
+    Cùng một đường (có khoá) với tool set_auto_activate; ghi mốc huỷ và báo Manager ở lượt sau.
+    """
+    outcome = entry.session.team.change_auto_activate(request.job_id, request.enabled, by_button=True)
+    if outcome == "ok":
+        service._persist_if_idle(entry, request.session_id, "auto_activate")
+    return outcome
 
 
 @router.post("/cancel")
@@ -312,12 +329,9 @@ async def cancel_turn(request: CancelRequest) -> dict:
     AGENT_LLM_TIMEOUT); lượt kết thúc bằng turn_done như thường, kèm câu "Đã dừng theo yêu cầu".
     """
     owner = await service._resolve_owner(request.access_token)
-    entry = service._find_entry(request.session_id, owner)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
-    entry.touched = time.time()
-    if not entry.session.request_cancel(request.turn_id):
-        return {"ok": False, "detail": "Không có lượt nào đang chạy."}
+    async with service._in_use(request.session_id, owner, request.access_token, resume=False) as (_, entry):
+        if not entry.session.request_cancel(request.turn_id):
+            return {"ok": False, "detail": "Không có lượt nào đang chạy."}
     return {"ok": True}
 
 
@@ -336,25 +350,37 @@ async def confirm_action(request: ConfirmRequest) -> dict:
     lượt chat đang chạy. Từ chối thì không cần (không đổi gì ngoài thẻ).
     """
     owner = await service._resolve_owner(request.access_token)
-    entry = service._find_entry(request.session_id, owner)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
-    entry.touched = time.time()
-    service._refresh_token(entry.session, request.access_token)
+    async with service._in_use(request.session_id, owner, request.access_token) as (_, entry):
+        return await _confirm(entry, request)
+
+
+async def _confirm(entry, request: ConfirmRequest) -> dict:
+    await service._off_loop(service._refresh_token, entry.session, request.access_token)
     team = entry.session.team
     # detail có `code` máy đọc được: frontend phân biệt "agent đang bận, bấm lại sau" (thẻ còn dùng được) với
     # "thẻ đã xử lý / hết hạn" (thẻ hết hiệu lực) - cả hai đều là 409.
     try:
         if request.decision == "reject":
-            return team.reject_action(request.action_id, request.token)
+            result = team.reject_action(request.action_id, request.token)
+            # Có lượt đang chạy thì lượt đó ghi khi xong (không chụp giữa lượt).
+            await asyncio.shield(service._off_loop(service._persist_if_idle, entry, request.session_id, "reject"))
+            return result
         if not entry.turn_lock.acquire(blocking=False):
             raise HTTPException(status_code=409, detail={
                 "code": "busy", "message": "Agent đang trả lời - đợi xong rồi bấm xác nhận lại.",
             })
+
+        def confirm_and_persist():
+            try:
+                return team.confirm_action(request.action_id, request.token, request.auto_activate)
+            finally:
+                # Vẫn giữ turn_lock: ghi trạng thái sau xác nhận (thẻ, job mới) trước khi lượt chat sau chen vào.
+                service._persist(entry, request.session_id, "confirm")
+
         # Nhả khoá khi việc thực thi THẬT SỰ xong (callback của future trong thread), không ở finally của request:
         # client ngắt kết nối giữa chừng huỷ coroutine nhưng thread vẫn đang tạo job - lượt chat mới không được chen.
         try:
-            work = service._TURN_POOL.submit(team.confirm_action, request.action_id, request.token, request.auto_activate)
+            work = service._TURN_POOL.submit(confirm_and_persist)
         except BaseException:
             entry.turn_lock.release()
             raise
@@ -369,15 +395,86 @@ async def confirm_action(request: ConfirmRequest) -> dict:
 @router.post("/reset")
 async def reset(request: ChatRequest) -> dict:
     owner = await service._resolve_owner(request.access_token)
-    entry = service._find_entry(request.session_id, owner)
-    if entry is None:
-        return {"ok": False, "detail": "Không tìm thấy phiên."}
+    async with service._in_use(request.session_id, owner, request.access_token, resume=False) as (_, entry):
+        return await _reset(entry, request)
+
+
+async def _reset(entry, request: ChatRequest) -> dict:
     # Reset giữa lượt chat sẽ xoá dữ liệu chuyển giữa các agent ngay lúc chúng
     # đang dùng (start_training mất config_id) và làm mất câu trả lời của lượt đó.
     if not entry.turn_lock.acquire(blocking=False):
         raise HTTPException(status_code=409, detail="Phiên đang xử lý một tin nhắn, thử lại sau khi xong.")
     try:
+        # Mốc trong nhật ký TRƯỚC khi xoá bộ nhớ: phát lại hiện "từ đây agent bắt đầu lại". Cùng bus: seq tiếp tục.
+        entry.session.events.emit("session_reset")
         entry.session.reset()
+        # Ghi khi vẫn giữ khoá: lượt sau không chen vào giữa lúc chụp. shield: client ngắt thì vẫn ghi nốt.
+        await asyncio.shield(service._off_loop(service._persist, entry, request.session_id, "reset"))
     finally:
         entry.turn_lock.release()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- lịch sử phiên (thanh bên, phát lại cuộc trò chuyện cũ)
+#
+# Xác thực bằng header `Authorization: Bearer <access_token>` (như /upload). Chỉ đọc (GET) thì KHÔNG nạp phiên vào RAM
+# và không nhận lại job - mở phiên để chat tiếp là POST /events. Phiên của người khác / không có: 404
+# `session_not_found` (không lộ là phiên có tồn tại). Không lưu phiên (memory) / MongoDB không phản hồi: 503
+# `history_unavailable`. Mọi lệnh MongoDB chạy ngoài event loop (service._history).
+
+SessionId = Annotated[str, Path(min_length=1, max_length=64)]
+
+
+async def _history_owner(request: Request) -> str:
+    """Người gọi API lịch sử; không có / sai token -> 401."""
+    return await service._resolve_owner(_bearer_token(request))
+
+
+@router.get("/sessions", response_model=SessionList)
+async def list_sessions(
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    before: Annotated[float | None, Query(description="next_before của trang trước")] = None,
+) -> dict:
+    """Phiên của người dùng, mới dùng nhất trước (updated_at giảm dần), theo trang."""
+    owner = await _history_owner(request)
+    return await service._history(service._list_sessions, owner, limit, before)
+
+
+@router.get("/sessions/{session_id}", response_model=SessionSummary)
+async def read_session(request: Request, session_id: SessionId) -> dict:
+    """Siêu dữ liệu một phiên (tiêu đề, trạng thái)."""
+    owner = await _history_owner(request)
+    return await service._history(service._session_summary, session_id, owner)
+
+
+@router.get("/sessions/{session_id}/events", response_model=SessionEvents)
+async def read_session_events(
+    request: Request,
+    session_id: SessionId,
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+) -> dict:
+    """
+    Nhật ký hiển thị của phiên (seq > after, tăng dần, đúng dạng sự kiện SSE) để frontend dựng lại cuộc trò chuyện.
+    Lặp với after = last_seq tới khi has_more = false.
+    """
+    owner = await _history_owner(request)
+    return await service._history(service._session_events, session_id, owner, after, limit)
+
+
+@router.patch("/sessions/{session_id}", response_model=SessionSummary)
+async def rename_session(request: Request, session_id: SessionId, body: RenameRequest) -> dict:
+    """Đổi tên phiên (1-120 ký tự sau khi bỏ khoảng trắng hai đầu); từ đó không tự đặt lại tên nữa."""
+    owner = await _history_owner(request)
+    return await service._history(service._rename_session, session_id, owner, body.title)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(request: Request, session_id: SessionId) -> dict:
+    """
+    Xoá phiên và nhật ký của nó; 409 `session_busy` nếu đang có lượt chạy. Job đang chạy KHÔNG bị huỷ: phiên khác của
+    người dùng nhận lại việc theo dõi. Dataset, job, model không bị xoá.
+    """
+    owner = await _history_owner(request)
+    return await service._history(service._delete_session, session_id, owner)

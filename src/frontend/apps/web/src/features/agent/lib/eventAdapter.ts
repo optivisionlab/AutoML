@@ -674,5 +674,17 @@ export function createSeqTracker() {
       seen.clear();
       last = 0;
     },
+    /**
+     * Server đang ở seq `to` THẤP hơn seq tab này đã nhận (hello.last_seq / start_seq của lượt chat): server chết
+     * (SIGKILL / OOM) khi sự kiện của ~1 giây cuối chưa kịp ghi, phiên nạp lại tiếp tục từ seq đã lưu - các seq phía
+     * trên được dùng lại cho sự kiện MỚI. Quên mọi seq > `to` (không thì sự kiện mới bị bỏ như trùng, kể cả câu trả
+     * lời của lượt sau). true khi đã lùi; không tụt / giá trị lạ thì giữ nguyên.
+     */
+    rewind(to: unknown): boolean {
+      if (typeof to !== "number" || !Number.isFinite(to) || to < 0 || to >= last) return false;
+      for (const s of [...seen]) if (s > to) seen.delete(s);
+      last = to;
+      return true;
+    },
   };
 }

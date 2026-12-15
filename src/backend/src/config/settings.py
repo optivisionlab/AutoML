@@ -141,10 +141,14 @@ class AgentSettings(CommonSettings):
     HISTORY_FULL_TURNS: str | None = Field(default=None, validation_alias="AGENT_HISTORY_FULL_TURNS")
     HISTORY_TOKEN_BUDGET: str | None = Field(default=None, validation_alias="AGENT_HISTORY_TOKEN_BUDGET")
 
-    # Theo dõi job nền, thẻ xác nhận, lưu trạng thái theo dõi qua restart (SQLite; None = chỉ trong RAM)
+    # Theo dõi job nền, thẻ xác nhận
     JOB_POLL_SECONDS: str | None = Field(default=None, validation_alias="AGENT_JOB_POLL_SECONDS")
     ACTION_TTL_SECONDS: str | None = Field(default=None, validation_alias="AGENT_ACTION_TTL_SECONDS")
-    STATE_DIR: str | None = Field(default=None, validation_alias="AGENT_STATE_DIR")
+
+    # Lưu phiên chat, nhật ký sự kiện và job đang theo dõi (qua restart): thời hạn (ngày, mặc định 30) và nơi lưu
+    # ("mongo" mặc định; "memory" cho CLI / test - chỉ RAM)
+    SESSION_TTL_DAYS: str | None = Field(default=None, validation_alias="AGENT_SESSION_TTL_DAYS")
+    SESSION_STORE: str | None = Field(default=None, validation_alias="AGENT_SESSION_STORE")
 
     # Chỉ cho chat ở terminal (python -m src.modules.agent.cli): tài khoản agent tự đăng nhập.
     USER: str | None = Field(default=None, validation_alias="AGENT_USER")

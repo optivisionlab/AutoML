@@ -1,20 +1,12 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { History, RefreshCw, WifiOff } from "lucide-react";
+import { RefreshCw, WifiOff } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import type { HealthState, StreamState } from "../hooks/useAgentSession";
 
 /** Trạng thái thật của agent server (GET /api/v1/agent/health) và kênh theo dõi job. */
-export default function ConnectionStatus({
-  health,
-  stream,
-  restoring,
-}: {
-  health: HealthState;
-  stream: StreamState;
-  restoring: boolean;
-}) {
+export default function ConnectionStatus({ health, stream }: { health: HealthState; stream: StreamState }) {
   const t = useTranslations("Agent.status");
   const [dot, label] =
     health.state === "offline"
@@ -37,12 +29,6 @@ export default function ConnectionStatus({
         )}
         {label}
       </span>
-      {restoring && (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-agent-info-soft px-2.5 py-1 font-medium text-agent-info">
-          <History className="h-3 w-3" aria-hidden />
-          {t("restoring")}
-        </span>
-      )}
       {stream === "reconnecting" && (
         <span role="status" className="inline-flex items-center gap-1.5 rounded-full bg-agent-warning-soft px-2.5 py-1 font-medium text-agent-warning">
           <RefreshCw className="h-3 w-3 animate-spin motion-reduce:animate-none" aria-hidden />

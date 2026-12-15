@@ -2532,7 +2532,10 @@ from fastapi import HTTPException  # noqa: E402
 
 class _StubSession:
     def __init__(self, watching=False):
-        self.watcher = SimpleNamespace(active=lambda: ["job-1"] if watching else [])
+        self.watcher = SimpleNamespace(
+            active=lambda: ["job-1"] if watching else [],
+            flush_store=lambda blocking=True: True,      # không còn lệnh tbl_AgentWatch nào chờ ghi
+        )
         self.closed = False
 
     def close(self):
@@ -4156,9 +4159,14 @@ def test_new_token_resumes_watches_paused_for_lost_login(session, monkeypatch):
 # ---------------------------------------------------------------- lưu trạng thái watch
 
 
-def test_watch_store_roundtrip_and_owner_isolation(tmp_path):
-    from src.modules.agent.jobs.watch_store import WatchStore
-    store = WatchStore(tmp_path / "w.sqlite3")
+def _watch_repository():
+    import mongomock
+    from src.modules.agent.repository import WatchRepository
+    return WatchRepository(mongomock.MongoClient().db)
+
+
+def test_watch_store_roundtrip_and_owner_isolation():
+    store = _watch_repository()
     store.save("u1", "job-1", "s1", {"auto_state": "pending"})
     store.save("u2", "job-2", "s2", {"auto_state": "off"})
     assert [(r["job_id"], r["session_id"], r["auto_state"]) for r in store.for_owner("u1")] == [("job-1", "s1", "pending")]
@@ -4166,18 +4174,18 @@ def test_watch_store_roundtrip_and_owner_isolation(tmp_path):
     assert store.for_owner("u1") == [] and len(store.for_owner("u2")) == 1
 
 
-def test_store_purges_records_older_than_ttl(tmp_path, monkeypatch):
-    from src.modules.agent.jobs import watch_store
-    store = watch_store.WatchStore(tmp_path / "w.sqlite3")
+def test_store_purges_records_older_than_ttl(monkeypatch):
+    from src.modules.agent import repository
+    store = _watch_repository()
     store.save("u1", "job-1", "s1", {})
     real_time = time.time
-    monkeypatch.setattr(watch_store.time, "time", lambda: real_time() + 8 * 24 * 3600)
+    monkeypatch.setattr(repository.time, "time", lambda: real_time() + 8 * 24 * 3600)
     assert store.purge() == 1 and store.for_owner("u1") == []
 
 
-def test_default_store_is_disabled_without_state_dir(monkeypatch):
+def test_default_store_is_disabled_in_memory_mode(monkeypatch):
     from src.modules.agent.jobs import watch_store
-    monkeypatch.setattr(settings.AGENT, "STATE_DIR", None)
+    monkeypatch.setattr(settings.AGENT, "SESSION_STORE", "memory")
     assert watch_store.default_store() is None
 
 
@@ -4186,10 +4194,9 @@ class RunningJobBackend(OneJobBackend):
         super().__init__({**SUCCESS_JOB, "status": 0, "activate": 0})
 
 
-def test_finished_watch_is_forgotten(tmp_path):
-    from src.modules.agent.jobs.watch_store import WatchStore
+def test_finished_watch_is_forgotten():
     from src.modules.agent.jobs.watcher import JobWatcher
-    store = WatchStore(tmp_path / "w.sqlite3")
+    store = _watch_repository()
     watcher = JobWatcher(OneJobBackend(SUCCESS_JOB), lambda type, **d: None, lambda s: None, poll=0.01)
     watcher.attach_store(store, "user-1", "s1")
     watcher.watch("job-1", max_time=60)
@@ -4197,10 +4204,9 @@ def test_finished_watch_is_forgotten(tmp_path):
     assert store.for_owner("user-1") == []
 
 
-def test_stopped_watch_is_kept_and_resumed_by_a_new_watcher(tmp_path):
-    from src.modules.agent.jobs.watch_store import WatchStore
+def test_stopped_watch_is_kept_and_resumed_by_a_new_watcher():
     from src.modules.agent.jobs.watcher import JobWatcher
-    store = WatchStore(tmp_path / "w.sqlite3")
+    store = _watch_repository()
     first = JobWatcher(RunningJobBackend(), lambda type, **d: None, lambda s: None, poll=0.01)
     first.attach_store(store, "user-1", "s1")
     first.watch("job-1", max_time=60, auto_activate=True)
@@ -4221,9 +4227,9 @@ def test_stopped_watch_is_kept_and_resumed_by_a_new_watcher(tmp_path):
     assert store.for_owner("user-1") == []
 
 
-def test_new_session_resumes_orphaned_watches_only(tmp_path, monkeypatch):
-    from src.modules.agent.jobs.watch_store import WatchStore
-    store = WatchStore(tmp_path / "w.sqlite3")
+def test_new_session_adopts_only_watches_whose_session_is_gone(monkeypatch):
+    # conftest: _STORE = None (memory) - phiên sở hữu không còn ở đâu ngoài RAM: phiên mới nhận lại job của nó.
+    store = _watch_repository()
     monkeypatch.setattr(service, "_WATCH_STORE", store)
     store.save("user-1", "job-a", "dead-session", {"auto_state": "off"})
     store.save("user-1", "job-b", "live", {"auto_state": "off"})
@@ -4232,7 +4238,9 @@ def test_new_session_resumes_orphaned_watches_only(tmp_path, monkeypatch):
     monkeypatch.setattr("src.modules.agent.jobs.watcher.JobWatcher.watch", lambda self, job_id, **kw: watched.append(job_id) or True)
     new_id, session = service._get_session(None, "tok", "user-1")
     try:
-        assert watched == ["job-a"]
+        assert watched == []                  # tạo phiên không tự nhận lại: endpoint gắn với phiên làm việc đó
+        service._resume_owner_watches("user-1", "tok", new_id).result(timeout=5)
+        assert watched == ["job-a"]           # job của phiên "live" (còn trong RAM) để nguyên phiên đó
     finally:
         service._sessions.pop(new_id, None)
         session.close()

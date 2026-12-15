@@ -3,13 +3,14 @@ Model request/response của API agent (/api/v1/agent/*).
 """
 
 # Standard libraries
-from typing import Literal
+from typing import Annotated, Literal
 
 # Third party libraries
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 MAX_MESSAGE_CHARS = 20_000
+MAX_TITLE_CHARS = 120
 _MAX_ID_CHARS = 64
 _MAX_TOKEN_CHARS = 8192
 
@@ -77,3 +78,40 @@ class ConfirmRequest(BaseModel):
     decision: Literal["confirm", "reject"]
     # Thẻ huấn luyện có đề nghị tự kích hoạt: người dùng chọn nút "huấn luyện + tự kích hoạt".
     auto_activate: bool | None = None
+
+
+# ---------------------------------------------------------------- lịch sử phiên (GET/PATCH/DELETE /sessions)
+
+
+class SessionSummary(BaseModel):
+    """Siêu dữ liệu một phiên ở thanh bên (không có snapshot)."""
+
+    session_id: str
+    title: str
+    # Câu trả lời cuối của agent, một dòng, tối đa 160 ký tự.
+    preview: str
+    created_at: float
+    # Lần dùng cuối (mỗi lượt, mỗi kết quả job): thứ tự ở thanh bên.
+    updated_at: float
+    turn_count: int
+    # Đang chạy một lượt, hoặc có job đang được theo dõi (trong RAM hoặc trong tbl_AgentWatch).
+    active: bool
+
+
+class SessionList(BaseModel):
+    items: list[SessionSummary]
+    # `before` của trang sau (= updated_at của phiên cuối trang này); None khi không còn trang sau.
+    next_before: float | None = None
+
+
+class SessionEvents(BaseModel):
+    # Sự kiện đúng dạng của EventBus ({seq, type, time, ...}), seq tăng dần.
+    events: list[dict]
+    # seq của sự kiện cuối trang (trang rỗng: chính `after`) - `after` của trang sau.
+    last_seq: int
+    has_more: bool
+
+
+class RenameRequest(BaseModel):
+    # Bỏ khoảng trắng hai đầu TRƯỚC khi kiểm độ dài: chỉ có khoảng trắng là 422.
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_TITLE_CHARS)]

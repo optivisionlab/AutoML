@@ -1,8 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { AlertCircle, AlertTriangle, Bot, Check, CheckCircle2, Copy, History, RotateCcw } from "lucide-react";
+import { brandAssets } from "@automl/assets/brand";
+import { AlertCircle, AlertTriangle, Check, CheckCircle2, Copy, RotateCcw } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { isProblemType, type AgentError, type ChatItem } from "../hooks/useAgentSession";
 import { formatSize } from "../lib/agentApi";
@@ -28,8 +30,8 @@ export interface JobActions {
 
 export function AgentAvatar() {
   return (
-    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-agent-primary-soft text-agent-primary-strong" aria-hidden>
-      <Bot className="h-4 w-4" />
+    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white p-1 shadow-xs ring-1 ring-slate-200/80 dark:bg-white/10 dark:ring-white/15" aria-hidden>
+      <Image src={brandAssets.logoNoText} alt="HAutoML" width={22} height={22} className="h-5 w-5 object-contain" />
     </div>
   );
 }
@@ -89,6 +91,7 @@ function useErrorText() {
 
 export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; jobs: Record<string, JobView>; actions: JobActions }) {
   const t = useTranslations("Agent.thread");
+  const tNotice = useTranslations("Agent.notice");
   const tUpload = useTranslations("Agent.upload");
   const tTypes = useTranslations("Agent.problemTypes");
   const locale = useLocale();
@@ -194,39 +197,21 @@ export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; j
       ) : null;
     }
 
-    case "restored":
-      return (
-        <div className={cn(card, "space-y-2.5 bg-agent-info-soft p-3.5")}>
-          <p className="flex items-start gap-2 text-sm text-agent-info">
-            <History className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {t("restored")}
-          </p>
-          {item.jobIds.length > 0 && (
-            <>
-              <p className="text-xs font-semibold text-automl-muted-strong">{t("restoredJobs")}</p>
-              {item.jobIds.map((jobId) =>
-                jobs[jobId] ? (
-                  <TrainingJobCard
-                    key={jobId}
-                    job={jobs[jobId]}
-                    busy={busy}
-                    onAsk={onSend}
-                    onRefreshed={actions.onRefreshed}
-                    onActivated={actions.onActivated}
-                    onDeactivated={actions.onDeactivated}
-                    onSetAutoActivate={actions.onSetAutoActivate}
-                  />
-                ) : null,
-              )}
-            </>
-          )}
-        </div>
-      );
-
     case "notice":
+      if (item.code === "sessionReset") {
+        // Vạch ngăn: phía trên là phần agent đã quên (/agent/reset).
+        return (
+          <div role="note" className="flex items-center gap-3 text-xs font-medium text-automl-muted">
+            <span className="h-px flex-1 bg-automl-line" aria-hidden />
+            <p className="max-w-[75%] break-words text-center">{tNotice(item.code)}</p>
+            <span className="h-px flex-1 bg-automl-line" aria-hidden />
+          </div>
+        );
+      }
       return (
         <div role="status" className={cn(card, "flex items-start gap-2 bg-agent-warning-soft p-3.5 text-sm text-agent-warning")}>
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          <p className="break-words">{t(item.code)}</p>
+          <p className="break-words">{tNotice(item.code)}</p>
         </div>
       );
   }

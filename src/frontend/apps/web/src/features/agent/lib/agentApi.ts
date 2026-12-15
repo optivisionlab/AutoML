@@ -1,6 +1,17 @@
 import { getPublicEnv } from "@/core/config/publicEnv";
 
 import type { AgentEvent, HealthInfo } from "./events";
+import { createSessionsApi } from "./sessionsApi";
+
+export {
+  HistoryUnavailableError,
+  SessionNotFoundError,
+  SessionsApiError,
+  isSessionNotFound,
+  isTransientSessionsError,
+  type SessionList,
+  type SessionSummary,
+} from "./sessionsApi";
 
 /**
  * Agent là một module của backend (src/backend/src/modules/agent): API nằm dưới `${NEXT_PUBLIC_BASE_API}/api/v1/agent/*`.
@@ -11,6 +22,14 @@ import type { AgentEvent, HealthInfo } from "./events";
 // Bỏ dấu "/" cuối như các chỗ khác đọc NEXT_PUBLIC_BASE_API (authApi.ts), tránh "//api/v1".
 export const agentApiUrl = (): string =>
   `${getPublicEnv("NEXT_PUBLIC_BASE_API", "http://localhost:9999").replace(/\/+$/, "")}/api/v1`;
+
+/**
+ * Lịch sử phiên (thanh bên, mở lại cuộc trò chuyện cũ) - lib/sessionsApi.ts gắn URL thật. Token ở header
+ * `Authorization: Bearer`; 404 -> SessionNotFoundError, 503 -> HistoryUnavailableError (tạm thời, thử lại).
+ */
+export const { listSessions, getSession, getSessionEvents, renameSession, deleteSession } = createSessionsApi({
+  apiUrl: agentApiUrl,
+});
 
 // Giới hạn này cũng được server (src/backend/src/modules/agent/uploads.py) áp lại. Kiểm tra ở đây chỉ
 // để báo lỗi NGAY, không phải chờ tải lên xong mới biết - chốt thật nằm ở server.

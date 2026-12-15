@@ -1072,8 +1072,7 @@
       "ready": "Sẵn sàng",
       "degraded": "Agent chưa cấu hình LLM",
       "offline": "Không kết nối được agent",
-      "reconnecting": "Đang kết nối lại kênh theo dõi job…",
-      "restoring": "Đang khôi phục phiên trước…"
+      "reconnecting": "Đang kết nối lại kênh theo dõi job…"
     },
     "header": {
       "newChat": "Cuộc trò chuyện mới",
@@ -1151,6 +1150,7 @@
       "noReply": "Không nhận được câu trả lời của lượt bị mất kết nối. Hỏi lại agent để biết kết quả.",
       "disconnected": "Mất kết nối giữa chừng. Agent vẫn đang xử lý trên server - câu trả lời sẽ hiện ở đây khi xong. Đừng gửi lại yêu cầu huấn luyện.",
       "network": "Không kết nối được tới agent API.",
+      "historyUnreadable": "Không hiển thị lại được lịch sử của cuộc trò chuyện này. Agent vẫn nhớ ngữ cảnh - bạn có thể nhắn tiếp.",
       "budget": "Lượt chat vượt trần token và đã dừng."
     },
     "thread": {
@@ -1160,10 +1160,54 @@
       "copied": "Đã sao chép",
       "retry": "Gửi lại",
       "scrollToLatest": "Cuộn xuống tin mới nhất",
-      "restored": "Đã nối lại phiên trước. Agent vẫn nhớ ngữ cảnh cuộc trò chuyện, nhưng tin nhắn cũ không hiện lại được.",
-      "restoredJobs": "Các job của phiên này:",
-      "sessionLost": "Agent server đã bắt đầu một phiên mới (server khởi động lại hoặc phiên cũ hết hạn). Agent không còn nhớ phần hội thoại phía trên. Job vẫn chạy trên hệ thống - bấm Làm mới trên thẻ job để xem trạng thái thật.",
+      "loadingHistory": "Đang tải cuộc trò chuyện…",
+      "historyRetrying": "Chưa tải được cuộc trò chuyện. Đang thử lại…",
       "jobAlreadyRunning": "Lượt này đã tạo một job huấn luyện và job vẫn đang chạy nền. Gửi lại sẽ tạo thêm một job trùng - hãy hỏi agent về trạng thái job thay vì gửi lại."
+    },
+    "sessions": {
+      "label": "Danh sách cuộc trò chuyện",
+      "title": "Cuộc trò chuyện",
+      "newChat": "Cuộc trò chuyện mới",
+      "open": "Mở danh sách cuộc trò chuyện",
+      "close": "Đóng danh sách",
+      "collapse": "Thu gọn danh sách cuộc trò chuyện",
+      "expand": "Mở rộng danh sách cuộc trò chuyện",
+      "search": "Tìm cuộc trò chuyện",
+      "searchPlaceholder": "Tìm cuộc trò chuyện…",
+      "searchClear": "Đóng tìm kiếm",
+      "searchEmpty": "Không có cuộc trò chuyện nào khớp.",
+      "groupToday": "Hôm nay",
+      "groupWeek": "7 ngày qua",
+      "groupMonth": "30 ngày qua",
+      "groupOlder": "Cũ hơn",
+      "empty": "Chưa có cuộc trò chuyện nào. Gửi tin nhắn đầu tiên để bắt đầu.",
+      "loading": "Đang tải danh sách…",
+      "loadMore": "Tải thêm",
+      "loadingMore": "Đang tải…",
+      "unavailable": "Chưa xem được lịch sử cuộc trò chuyện.",
+      "retry": "Thử lại",
+      "loadFailed": "Không tải được danh sách.",
+      "untitled": "Cuộc trò chuyện",
+      "active": "Đang chạy",
+      "newResult": "Có kết quả mới",
+      "menu": "Tuỳ chọn cuộc trò chuyện",
+      "rename": "Đổi tên",
+      "renameLabel": "Tên cuộc trò chuyện",
+      "renameTooLong": "Tên tối đa {max} ký tự.",
+      "renameFailed": "Không đổi được tên. Đã khôi phục tên cũ.",
+      "delete": "Xoá",
+      "deleteTitle": "Xoá cuộc trò chuyện này?",
+      "deleteDescription": "\"{title}\" sẽ bị xoá vĩnh viễn cùng toàn bộ lịch sử. Các job đã tạo vẫn tiếp tục chạy trên hệ thống.",
+      "deleteConfirm": "Xoá",
+      "deleteCancel": "Huỷ",
+      "deleteBusy": "Cuộc trò chuyện đang chạy một lượt. Hãy dừng hoặc chờ xong rồi xoá.",
+      "deleteFailed": "Không xoá được cuộc trò chuyện. Hãy thử lại."
+    },
+    "notice": {
+      "sessionLost": "Agent server đã bắt đầu một phiên mới (server khởi động lại hoặc phiên cũ hết hạn). Agent không còn nhớ phần hội thoại phía trên. Job vẫn chạy trên hệ thống - bấm Làm mới trên thẻ job để xem trạng thái thật.",
+      "sessionMissing": "Cuộc trò chuyện này không còn trên server (đã bị xoá, đã hết hạn hoặc không thuộc tài khoản của bạn). Tin nhắn tiếp theo sẽ bắt đầu một cuộc trò chuyện mới. Job đã tạo vẫn chạy trên hệ thống - bấm Làm mới trên thẻ job để xem trạng thái thật.",
+      "sessionReset": "Từ đây agent bắt đầu lại, không nhớ phần phía trên.",
+      "sessionRestoredPartial": "Agent chỉ khôi phục được một phần bộ nhớ của cuộc trò chuyện này: vẫn nhớ các câu hỏi và câu trả lời trước, nhưng cấu hình và dataset đang dùng cần kiểm lại."
     },
     "upload": {
       "added": "Đã thêm <b>{name}</b> vào kho dataset của bạn",
@@ -1457,7 +1501,8 @@
         "auth": "Phiên đăng nhập hết hạn - đăng nhập lại rồi bấm lại.",
         "gone": "Thẻ này không còn hiệu lực (đã xử lý, hết hạn hoặc phiên đã làm mới). Nhờ agent đề nghị lại nếu cần.",
         "network": "Không kết nối được agent - thử lại.",
-        "server": "Agent báo lỗi - thử lại sau."
+        "server": "Agent báo lỗi - thử lại sau.",
+        "staleToken": "Phiên vừa được nạp lại trên server - đang làm mới thẻ, hãy bấm lại sau giây lát."
       }
     }
   },
