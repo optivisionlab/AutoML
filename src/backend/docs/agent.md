@@ -147,7 +147,7 @@ thật không bị commit.
 
 | Biến | Ý nghĩa |
 |---|---|
-| `LLM_PROVIDER` | `openrouter` (mặc định), `google`, `openai`, `fpt`, `azure` |
+| `LLM_PROVIDER` | `openrouter` (mặc định), `google`, `openai`, `fpt`, `azure`, `ollama` |
 | `LLM_MODEL` | Slug model, mặc định theo provider |
 | `OPENROUTER_API_KEY` | Key OpenRouter |
 | `GEMINI_API_KEY` | Key Google AI Studio (hoặc `GOOGLE_API_KEY`) |
@@ -207,6 +207,47 @@ Hai lưu ý:
 Slug model thay đổi theo thời gian - tra tại [openrouter.ai/models](https://openrouter.ai/models)
 hoặc [ai.google.dev](https://ai.google.dev/gemini-api/docs/models). Nếu gặp lỗi
 `model not found`, gần như chắc chắn là slug đã cũ.
+
+### Ollama tự host
+
+Provider `ollama` gọi thẳng API gốc `/api/chat` của Ollama (`clients/ollama.py`), không qua `/v1` chuẩn OpenAI:
+server tự host thường chỉ mở `/api/*`, và qua `/v1` không đặt được độ dài context theo từng request - Ollama mặc định
+chỉ vài nghìn token và **cắt prompt không báo lỗi**, trong khi một lượt của agent cần hàng chục nghìn. API gốc nhận
+`options.num_ctx` và `keep_alive` trong từng request nên agent tự đặt, không cần vào server.
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=https://llm.example.org   # có hay không /api (hoặc /v1) ở cuối đều được
+LLM_MODEL=mimo-v2.6                       # đúng tên trên server (GET /api/tags)
+# OLLAMA_NUM_CTX=65536                    # độ dài context gửi kèm mỗi request
+AGENT_HISTORY_TOKEN_BUDGET=40000          # lịch sử Manager vừa num_ctx (mặc định 60000 là cho model context lớn)
+# OLLAMA_KEEP_ALIVE=30m                   # giữ model trong bộ nhớ sau lời gọi; số nguyên = giây, -1 = mãi
+# OLLAMA_API_KEY=                         # chỉ khi proxy trước Ollama đòi Authorization: Bearer
+```
+
+| Biến | Bắt buộc | Ghi chú |
+|---|---|---|
+| `OLLAMA_BASE_URL` | ✅ | Địa chỉ server Ollama. Backend chạy trong Docker thì `localhost` là chính container - dùng IP / domain của máy chạy Ollama |
+| `LLM_MODEL` | ✅ | Không có model mặc định |
+| `OLLAMA_NUM_CTX` | | Mặc định 65536; sai / không dương thì về mặc định. Không vượt `context_length` của model (`POST /api/show`). Server thiếu VRAM thì hạ xuống (vd 32768) và hạ `AGENT_HISTORY_TOKEN_BUDGET` theo (vd 16000) |
+| `AGENT_HISTORY_TOKEN_BUDGET` | | Nên đặt khoảng 60% `OLLAMA_NUM_CTX` (40000 với 65536): phần còn lại cho prompt hệ thống, schema tool, kết quả tool trong lượt và câu trả lời |
+| `OLLAMA_KEEP_ALIVE` | | Mặc định `30m` |
+| `OLLAMA_API_KEY` | | Tuỳ chọn; Ollama không kiểm key |
+
+**Prompt dài hơn context:** Ollama không báo lỗi mà âm thầm bỏ bớt tin nhắn cũ. Vì vậy trước khi gửi, client ước
+lượng prompt (messages + tools, ~3 ký tự / token); vượt `OLLAMA_NUM_CTX` trừ phần chừa cho câu trả lời (tối đa 8192,
+không quá 1/8) thì báo lỗi 400 `context_length_exceeded` như provider khác - agent rút gọn lịch sử rồi chạy lại, vẫn
+vượt thì báo người dùng mở cuộc trò chuyện mới. Ước lượng có thể hụt với tiếng Việt: khi Ollama báo đã dùng hết
+context, log server có cảnh báo `Ollama dùng hết context` - gặp thì tăng `OLLAMA_NUM_CTX` hoặc hạ
+`AGENT_HISTORY_TOKEN_BUDGET`.
+
+Model phải hỗ trợ tool calling (`POST /api/show` -> `capabilities` có `"tools"`). Ollama không có `tool_choice`:
+chỗ nào agent cần "không gọi tool" thì request không gửi `tools`. Phần `thinking` của model suy luận bị bỏ, không gửi
+lại ở lượt sau. Lỗi HTTP / mạng ra đúng các lớp lỗi của thư viện openai nên vẫn được thử lại như provider khác. Lời gọi
+Ollama không hiện thành generation trên Langfuse (chỉ còn các bước agent / tool).
+
+Server Ollama dùng chung với người khác: nếu hai bên gửi `num_ctx` khác nhau, Ollama nạp lại model mỗi lần đổi qua
+lại - mỗi lượt chậm thêm vài giây.
 
 ## Lưu phiên và lịch sử chat
 
@@ -547,6 +588,9 @@ storage và tài khoản thật.
 | `400 ... missing a thought_signature in functionCall parts` | Gemini gắn `thought_signature` vào từng tool call và bắt buộc nhận lại ở lượt sau. `_assistant_message()` đã copy `model_extra` để giữ field này - đừng rebuild tool call mà bỏ nó đi. |
 | `503 UNAVAILABLE / high demand` | Model quá tải, lỗi tạm thời. Client đã đặt `max_retries=5`; nếu vẫn lỗi thì đợi hoặc đổi model. |
 | Model trả về `content=None` | Model có thinking (như `gemini-3.8-flash`) tiêu hết `max_tokens` vào suy luận nội bộ. Đừng đặt `max_tokens` thấp - code hiện không set nên dùng mặc định của provider. |
+| Ollama trả lời lạc đề, quên tool, quên câu hỏi đầu; log có `Ollama dùng hết context` | Context bị cắt: `OLLAMA_NUM_CTX` nhỏ hơn prompt của agent. Tăng `OLLAMA_NUM_CTX` (không quá `context_length` của model) hoặc hạ `AGENT_HISTORY_TOKEN_BUDGET`. |
+| Ollama: `OllamaResponseError ... thiếu 'message'` | `OLLAMA_BASE_URL` trỏ vào trang khác (vd trang đăng nhập của proxy), không phải server Ollama. |
+| Ollama: `404 model '...' not found` | `LLM_MODEL` không khớp tên trên server - xem `GET <OLLAMA_BASE_URL>/api/tags`. |
 | Azure: `DeploymentNotFound` | `LLM_MODEL`/`AZURE_OPENAI_DEPLOYMENT` phải là **tên deployment**, không phải tên model (`gpt-4o`). Xem đúng tên trong Azure portal. |
 | Azure: lỗi liên quan `api-version` hoặc model không được hỗ trợ | Model mới cần `api-version` mới hơn mặc định `2024-10-21`. Đặt `AZURE_OPENAI_API_VERSION`. |
 
