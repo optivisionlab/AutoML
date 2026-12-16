@@ -6,12 +6,24 @@ import { useSearchParams } from "next/navigation";
 import { signIn, useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
 import { brandAssets } from "@automl/assets/brand";
-import { AlertTriangle, Loader2, PanelLeft, PanelRight, PanelRightClose, UploadCloud } from "lucide-react";
+import {
+  AlertTriangle,
+  Database,
+  Loader2,
+  PanelLeft,
+  PanelRightClose,
+  PanelRightOpen,
+  UploadCloud,
+} from "lucide-react";
+import { Button } from "@/shared/components/ui/button";
+import { Marker, MarkerContent, MarkerIcon } from "@/shared/components/ui/marker";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/components/ui/sheet";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/shared/components/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
 import AppLoading from "@/shared/components/common/AppLoading";
 import { useGetDatasetInfoQuery } from "@/core/api/datasetApi";
 import { MAX_UPLOAD_MB } from "../lib/agentApi";
+import { isJobActive } from "../lib/eventAdapter";
 import { openSessionId } from "../lib/sessions";
 import { SESSION_PARAM, urlWithSession, type SessionUrlMode } from "../lib/sessionHistory";
 import { useAgentSession, type PendingUpload } from "../hooks/useAgentSession";
@@ -28,8 +40,7 @@ import PromptComposer, { pickFile, type ComposerError, type PromptComposerHandle
  * tài khoản đó.
  *
  * `key` theo id người dùng: đăng xuất rồi người khác đăng nhập trên cùng tab thì
- * trang được dựng lại từ đầu - không dùng tiếp state của người trước (phiên của người
- * khác trên URL thì server trả 404, hook báo "phiên không còn").
+ * trang được dựng lại từ đầu - không dùng tiếp state của người trước.
  */
 export default function AgentWorkspace() {
   const t = useTranslations("Agent");
@@ -39,33 +50,29 @@ export default function AgentWorkspace() {
   if (!user?.access_token) {
     return (
       <div className="flex flex-col items-center gap-3 py-20 text-center">
-        <p className="text-sm text-automl-muted">{t("authRequired")}</p>
-        <button type="button" onClick={() => signIn()} className="agent-focus rounded-xl bg-agent-primary px-4 py-2 text-sm font-semibold text-agent-primary-fg hover:bg-agent-primary/90">
+        <p className="text-sm text-muted-foreground">{t("authRequired")}</p>
+        <Button
+          type="button"
+          onClick={() => signIn()}
+          className="rounded-xl bg-agent-primary text-agent-primary-fg hover:bg-agent-primary/90"
+        >
           {t("signIn")}
-        </button>
+        </Button>
       </div>
     );
   }
-  // Làm mới token thất bại (refresh token hết hạn, hoặc chỉ là mạng chập chờn - lần
-  // làm mới sau thành công thì lỗi tự xoá). KHÔNG gỡ Workspace: gỡ là mất tin nhắn,
-  // lượt chat đang chạy và tiến độ tải lên. Chỉ khoá gửi/tải lên và mời đăng nhập lại.
   const expired = (session as { error?: string } | null)?.error === "RefreshAccessTokenError";
   const userKey = String(user.id ?? user.email ?? "user");
-  return <Workspace key={userKey} token={user.access_token} expired={expired} />;
+  return (
+    <TooltipProvider delayDuration={250}>
+      <Workspace key={userKey} token={user.access_token} expired={expired} />
+    </TooltipProvider>
+  );
 }
-
-const iconButton =
-  "agent-focus inline-flex rounded-xl border border-automl-line bg-automl-surface p-2 text-automl-muted-strong transition-colors duration-200 hover:bg-automl-surface-muted";
 
 function Workspace({ token, expired }: { token: string; expired: boolean }) {
   const t = useTranslations("Agent");
-  // Phiên đang mở nằm trên URL (?s=<session_id>): F5, tab mới, máy khác đều mở đúng cuộc trò chuyện.
   const sessionIdFromUrl = useSearchParams()?.get(SESSION_PARAM) || null;
-  // Hook báo phiên server vừa cấp (tin nhắn đầu), phiên người dùng vừa mở (openSession) hoặc phiên đã bỏ (null): ghi
-  // lên URL bằng history.pushState (điều hướng tường minh -> nút Back quay về cuộc trước) hoặc history.replaceState
-  // (đồng bộ server / xoá phiên đang mở) - cả hai ĐỒNG BỘ trên window.location (hook dựa vào đó để bỏ qua tiếng vọng
-  // tới trễ). Next đồng bộ useSearchParams theo (không tải lại trang, không fetch RSC); giữ nguyên các tham số khác
-  // và hash. State null: như effect ?prompt= bên dưới. Thanh bên không gọi hàm này: dùng agent.openSession / agent.reset.
   const setSessionInUrl = useCallback((id: string | null, mode: SessionUrlMode = "replace") => {
     const next = urlWithSession(window.location, id);
     if (next === null) return;
@@ -73,21 +80,15 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
     else window.history.replaceState(null, "", next);
   }, []);
   const agent = useAgentSession(token, sessionIdFromUrl, setSessionInUrl);
-  // Phiên đăng nhập hỏng: mọi lời gọi agent sẽ 401 - khoá thao tác như lúc bận.
   const locked = agent.busy || expired;
   const [pending, setPending] = useState<PendingUpload | null>(null);
-  // Bản nháp chung cho composer màn chào và composer khung chat (xem PromptComposer).
   const [draft, setDraft] = useState("");
-  // ?prompt=... (vd từ trang Kết nối database): CHỈ điền sẵn vào ô chat, người dùng tự bấm gửi.
-  // Gỡ tham số khỏi URL để tải lại trang không điền lại.
   useEffect(() => {
     const url = new URL(window.location.href);
     const prompt = url.searchParams.get("prompt");
     if (!prompt) return;
     setDraft(prompt.slice(0, 2000));
     url.searchParams.delete("prompt");
-    // State null: Next App Router chặn replaceState và đồng bộ URL mới vào router (state có __NA thì
-    // Next coi là thao tác nội bộ và bỏ qua, useSearchParams vẫn còn prompt).
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
   const [composerError, setComposerError] = useState<ComposerError | null>(null);
@@ -103,9 +104,10 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
 
   const empty = agent.items.length === 0 && !agent.liveTrace;
   const loadingHistory = agent.historyLoading;
+  const activeJobsCount = Object.values(agent.jobs).filter(isJobActive).length;
+  const activeDatasetLabel = datasetInfo.data?.data?.dataName ?? agent.activeDataset?.name;
 
   const newChat = () => {
-    // Không gọi server: bỏ ?s=, phiên mới được tạo ở tin nhắn đầu. Đang nạp lịch sử vẫn bấm được (bỏ nạp).
     agent.reset();
     composerRef.current?.focus();
   };
@@ -113,7 +115,6 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
 
   const pickDataset = (dataset: { id: string; name: string }) => {
     agent.setActiveDataset({ id: dataset.id, name: dataset.name });
-    // Agent chỉ biết dataset nào được chọn khi được nói - gửi thành tin nhắn hiển thị.
     agent.send(t("dataset.usePrompt", { name: dataset.name, id: dataset.id }));
     composerRef.current?.focus();
   };
@@ -121,7 +122,6 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
   const openPanel = (next: PanelTab) => {
     setTab(next);
     setPanelOpen(true);
-    // Màn hình nhỏ: panel nằm trong sheet.
     if (window.matchMedia?.("(max-width: 1279px)").matches) setSheetOpen(true);
   };
 
@@ -194,53 +194,14 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
   const announcement = agent.announcement;
 
   return (
-    // Chiều cao = màn hình - topbar (3.5rem) - padding dọc của <main> trong AppShell (3rem).
-    <div className="flex h-[calc(100svh-6.5rem)] min-h-[520px] flex-col gap-4">
-      {/* Thông báo cho trình đọc màn hình: chỉ các mốc quan trọng, không đọc từng sự kiện. */}
+    // Khung studio liền khối: chiều cao = màn hình - topbar (3.5rem) - padding dọc <main> (2.25rem)
+    <div className="flex h-[calc(100svh-5.75rem)] min-h-[540px] flex-col">
+      {/* Thông báo cho trình đọc màn hình */}
       <p className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement ? `${t(`announce.${announcement.code}`, announcement.values)}${"​".repeat(announcement.n % 2)}` : ""}
+        {announcement ? `${t(`announce.${announcement.code}`, announcement.values)}${"\u200B".repeat(announcement.n % 2)}` : ""}
       </p>
 
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white p-1.5 shadow-sm ring-1 ring-slate-200/80 dark:bg-white/10 dark:ring-white/15" aria-hidden>
-            <Image src={brandAssets.logoNoText} alt="HAutoML" width={34} height={34} className="h-8 w-8 object-contain" priority />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-2xl font-black tracking-tight text-automl-ink">{t("title")}</h1>
-            <p className="hidden truncate text-xs text-automl-muted md:block">{t("subtitle")}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setSessionsOpen(true)} aria-label={t("sessions.open")} className={cn(iconButton, "lg:hidden")}>
-            <PanelLeft className="h-4 w-4" aria-hidden />
-          </button>
-          <ConnectionStatus health={agent.health} stream={agent.stream} />
-          <button
-            type="button"
-            onClick={() => setPanelOpen((v) => !v)}
-            aria-label={panelOpen ? t("header.hidePanel") : t("header.showPanel")}
-            aria-pressed={panelOpen}
-            className={cn(iconButton, "hidden xl:inline-flex")}
-          >
-            {panelOpen ? <PanelRightClose className="h-4 w-4" aria-hidden /> : <PanelRight className="h-4 w-4" aria-hidden />}
-          </button>
-          <button type="button" onClick={() => setSheetOpen(true)} aria-label={t("header.openPanel")} className={cn(iconButton, "xl:hidden")}>
-            <PanelRight className="h-4 w-4" aria-hidden />
-          </button>
-        </div>
-      </header>
-
-      {expired && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-agent-warning/30 bg-agent-warning-soft px-4 py-2.5 text-sm text-agent-warning">
-          <p className="min-w-0 flex-1 break-words">{t("sessionExpired")}</p>
-          <button type="button" onClick={() => signIn()} className="agent-focus shrink-0 rounded-xl bg-agent-primary px-3 py-1.5 text-xs font-semibold text-agent-primary-fg hover:bg-agent-primary/90">
-            {t("signIn")}
-          </button>
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1 gap-4">
+      <div className="flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/80 bg-automl-surface shadow-sm">
         <SessionSidebar
           token={token}
           sessionId={openSessionId(agent.sessionId, sessionIdFromUrl, agent.historyLoading)}
@@ -251,6 +212,8 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
           mobileOpen={sessionsOpen}
           onMobileOpenChange={setSessionsOpen}
         />
+
+        {/* Vùng hội thoại trung tâm */}
         <div
           onDragOver={(event) => {
             event.preventDefault();
@@ -260,27 +223,122 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
             if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false);
           }}
           onDrop={onDrop}
-          className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-automl-line bg-automl-surface shadow-sm"
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-automl-surface"
         >
+          {/* Thanh đầu tích hợp tinh gọn (h-12) */}
+          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-automl-surface/85 px-3 backdrop-blur-md sm:px-4">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setSessionsOpen(true)}
+                aria-label={t("sessions.open")}
+                className="rounded-lg text-muted-foreground hover:text-foreground lg:hidden"
+              >
+                <PanelLeft className="h-4 w-4" aria-hidden />
+              </Button>
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background p-1 shadow-sm" aria-hidden>
+                <Image src={brandAssets.logoNoText} alt="HAutoML" width={20} height={20} className="h-5 w-5 object-contain" priority />
+              </span>
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                  {t("title")}
+                </h1>
+                {agent.activeDataset && (
+                  <button
+                    type="button"
+                    onClick={() => openPanel("dataset")}
+                    className="agent-focus hidden max-w-[200px] items-center gap-1 rounded-full border border-agent-primary/25 bg-agent-primary-soft/80 px-2 py-0.5 text-[11px] font-medium text-agent-primary-strong transition-colors hover:bg-agent-primary-soft sm:inline-flex"
+                  >
+                    <Database className="h-3 w-3 shrink-0" aria-hidden />
+                    <span className="truncate">{activeDatasetLabel ?? `#${agent.activeDataset.id.slice(0, 8)}`}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <ConnectionStatus health={agent.health} stream={agent.stream} />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setPanelOpen((v) => !v)}
+                    aria-label={panelOpen ? t("header.hidePanel") : t("header.showPanel")}
+                    aria-pressed={panelOpen}
+                    className="relative hidden rounded-lg text-muted-foreground hover:text-foreground xl:inline-flex"
+                  >
+                    {panelOpen ? <PanelRightClose className="h-4 w-4" aria-hidden /> : <PanelRightOpen className="h-4 w-4" aria-hidden />}
+                    {!panelOpen && activeJobsCount > 0 && (
+                      <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-agent-primary" aria-hidden />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {panelOpen ? t("header.hidePanel") : t("header.showPanel")}
+                </TooltipContent>
+              </Tooltip>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setSheetOpen(true)}
+                aria-label={t("header.openPanel")}
+                className="relative rounded-lg text-muted-foreground hover:text-foreground xl:hidden"
+              >
+                <PanelRightOpen className="h-4 w-4" aria-hidden />
+                {activeJobsCount > 0 && (
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-agent-primary" aria-hidden />
+                )}
+              </Button>
+            </div>
+          </header>
+
+          {expired && (
+            <div
+              role="alert"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-agent-warning/25 bg-agent-warning-soft/90 px-4 py-2 text-xs text-agent-warning"
+            >
+              <p className="min-w-0 flex-1 break-words font-medium">{t("sessionExpired")}</p>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => signIn()}
+                className="h-7 shrink-0 rounded-lg bg-agent-primary px-3 text-xs font-semibold text-agent-primary-fg hover:bg-agent-primary/90"
+              >
+                {t("signIn")}
+              </Button>
+            </div>
+          )}
+
           {empty && !loadingHistory ? (
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
               <AgentWelcome composer={composer("hero")} busy={locked} onSend={agent.send} />
             </div>
           ) : (
             <>
               {loadingHistory ? (
-                // Đang nạp lịch sử của phiên trên URL: ô soạn tin bên dưới bị khoá (agent.busy).
-                <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-sm text-automl-muted">
-                  <Loader2 className="h-6 w-6 animate-spin text-agent-primary motion-reduce:animate-none" aria-hidden />
-                  <p>{agent.historyRetrying ? t("thread.historyRetrying") : t("thread.loadingHistory")}</p>
+                <div role="status" className="flex min-h-0 flex-1 items-center justify-center px-4">
+                  <Marker className="w-fit justify-center text-sm">
+                    <MarkerIcon>
+                      <Loader2 className="h-4 w-4 animate-spin text-agent-primary motion-reduce:animate-none" aria-hidden />
+                    </MarkerIcon>
+                    <MarkerContent className="shimmer">
+                      {agent.historyRetrying ? t("thread.historyRetrying") : t("thread.loadingHistory")}
+                    </MarkerContent>
+                  </Marker>
                 </div>
               ) : (
                 <>
                   {agent.restoredPartial && (
-                    // Bộ nhớ agent của phiên này chỉ khôi phục được một phần: báo tới khi có lượt mới (notice trong
-                    // hội thoại vẫn giữ đúng chỗ).
-                    <div role="note" className="flex shrink-0 items-start gap-2 border-b border-agent-warning/30 bg-agent-warning-soft px-4 py-2 text-xs text-agent-warning">
-                      <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <div
+                      role="note"
+                      className="flex shrink-0 items-start gap-2 border-b border-agent-warning/25 bg-agent-warning-soft/80 px-4 py-2 text-xs text-agent-warning"
+                    >
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
                       <p className="min-w-0 flex-1 break-words">{t("notice.sessionRestoredPartial")}</p>
                     </div>
                   )}
@@ -295,23 +353,33 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
                   />
                 </>
               )}
-              <div className="border-t border-automl-line bg-automl-surface/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
-                <div className="mx-auto w-full max-w-[820px]">{composer("docked")}</div>
+              <div className="shrink-0 bg-gradient-to-t from-automl-surface via-automl-surface/95 to-transparent px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-2 sm:px-6">
+                <div className="mx-auto w-full max-w-[780px]">{composer("docked")}</div>
               </div>
             </>
           )}
 
           {dragging && (
-            <div className="pointer-events-none absolute inset-3 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-agent-primary bg-agent-primary-soft/95 text-agent-primary-strong">
-              <UploadCloud className="mb-2 h-10 w-10" aria-hidden />
-              <p className="font-semibold">{t("drop.title")}</p>
-              <p className="text-xs opacity-80">{t("drop.hint", { mb: MAX_UPLOAD_MB })}</p>
+            <div
+              className={cn(
+                "pointer-events-none absolute inset-3 z-30 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-agent-primary bg-agent-primary-soft/90 text-agent-primary-strong backdrop-blur-sm transition-all",
+              )}
+            >
+              <span className="mb-2.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-agent-primary/15">
+                <UploadCloud className="h-6 w-6" aria-hidden />
+              </span>
+              <p className="text-sm font-semibold">{t("drop.title")}</p>
+              <p className="mt-0.5 text-xs opacity-80">{t("drop.hint", { mb: MAX_UPLOAD_MB })}</p>
             </div>
           )}
         </div>
 
+        {/* Panel ngữ cảnh tích hợp bên phải */}
         {panelOpen && (
-          <aside aria-label={t("panel.label")} className="hidden w-[350px] shrink-0 overflow-hidden rounded-3xl border border-automl-line bg-automl-surface shadow-sm xl:block">
+          <aside
+            aria-label={t("panel.label")}
+            className="hidden w-[352px] shrink-0 overflow-hidden border-l border-border/70 bg-muted/20 dark:bg-muted/10 xl:block"
+          >
             {context}
           </aside>
         )}

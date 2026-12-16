@@ -3,7 +3,21 @@
 import { KeyboardEvent, useId, useMemo, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { ArrowRightLeft, Database, ExternalLink, LayoutDashboard, Loader2, Settings2, Trophy, Workflow } from "lucide-react";
+import {
+  ArrowRightLeft,
+  ChevronRight,
+  Database,
+  ExternalLink,
+  LayoutDashboard,
+  Loader2,
+  Settings2,
+  Trophy,
+  Workflow,
+} from "lucide-react";
+import { Button } from "@/shared/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from "@/shared/components/ui/empty";
+import { Item, ItemContent, ItemGroup, ItemMedia } from "@/shared/components/ui/item";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/components/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
 import {
   useGetDatasetFeaturesQuery,
@@ -14,7 +28,7 @@ import { PROBLEM_TYPES, isProblemType, type ActiveDataset, type ChatItem, type P
 import { isJobActive, type ConfigView, type JobView } from "../lib/eventAdapter";
 import { readDatasetPreview } from "../lib/datasetPreview";
 import { formatScore, shortId } from "../lib/format";
-import { card, pillButton } from "../lib/ui";
+import { card } from "../lib/ui";
 import ConfigSummaryCard, { ValidationBadge } from "./ConfigSummaryCard";
 import DatasetPicker from "./DatasetPicker";
 import TrainingJobCard, { JobStatusBadge } from "./TrainingJobCard";
@@ -29,58 +43,82 @@ const TABS: { id: PanelTab; icon: typeof Database }[] = [
   { id: "results", icon: Trophy },
 ];
 
-function Empty({ children }: { children: ReactNode }) {
-  return <p className="rounded-2xl border border-dashed border-automl-line px-4 py-6 text-center text-xs text-automl-muted">{children}</p>;
+function EmptyState({
+  icon: Icon,
+  children,
+  action,
+}: {
+  icon: typeof Database;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <Empty className="bg-card/60 px-4 py-8">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon />
+        </EmptyMedia>
+        <EmptyDescription>{children}</EmptyDescription>
+      </EmptyHeader>
+      {action && <EmptyContent>{action}</EmptyContent>}
+    </Empty>
+  );
 }
 
 /** Bảng xem trước: chỉ tải khi người dùng bấm, giới hạn vài dòng. */
 function PreviewTable({ datasetId, onRows }: { datasetId: string; onRows?: (rows: number) => void }) {
   const t = useTranslations("Agent.dataset");
   const [load, { data, isFetching, isError }] = useLazyGetDatasetDataPreviewQuery();
-  // Backend trả BaseResponse { data: { rows, records } } - đọc qua readDatasetPreview (chịu được cả dạng cũ).
   const rows = readDatasetPreview(data).records.slice(0, 10);
   const columns = rows.length ? Object.keys(rows[0]) : [];
 
   if (!data && !isFetching && !isError) {
     return (
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         onClick={async () => {
           const result = await load({ datasetId, numRows: 10 }).unwrap().catch(() => null);
           const total = readDatasetPreview(result).rows;
           if (typeof total === "number") onRows?.(total);
         }}
-        className={cn(pillButton, "mt-3 w-full justify-center rounded-xl")}
+        className="mt-3 h-8 w-full rounded-xl text-xs"
       >
         {t("preview")}
-      </button>
+      </Button>
     );
   }
   if (isFetching) {
     return (
-      <p className="mt-3 flex items-center gap-1.5 text-xs text-automl-muted">
-        <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> {t("previewLoading")}
+      <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+        <span className="shimmer">{t("previewLoading")}</span>
       </p>
     );
   }
   if (isError) return <p className="mt-3 text-xs text-agent-error">{t("previewError")}</p>;
-  if (!rows.length) return <p className="mt-3 text-xs text-automl-muted">{t("previewEmpty")}</p>;
+  if (!rows.length) return <p className="mt-3 text-xs text-muted-foreground">{t("previewEmpty")}</p>;
 
   return (
-    <div className="mt-3 max-h-64 overflow-auto rounded-xl border border-automl-line" tabIndex={0}>
-      <table className="text-left text-[11.5px]">
-        <thead className="sticky top-0 bg-automl-surface-muted">
+    <div className="mt-3 max-h-64 overflow-auto rounded-xl border border-border/80 scrollbar-thin" tabIndex={0}>
+      <table className="w-full text-left text-[11.5px]">
+        <thead className="sticky top-0 bg-muted/85 backdrop-blur-sm">
           <tr>
             {columns.map((c) => (
-              <th key={c} scope="col" className="whitespace-nowrap px-2 py-1 font-semibold text-automl-ink">{c}</th>
+              <th key={c} scope="col" className="whitespace-nowrap px-2.5 py-1.5 font-semibold text-foreground">
+                {c}
+              </th>
             ))}
           </tr>
         </thead>
         <tbody>
           {rows.map((row, i) => (
-            <tr key={i} className="border-t border-automl-line">
+            <tr key={i} className="border-t border-border/60 hover:bg-muted/35">
               {columns.map((c) => (
-                <td key={c} className="max-w-[160px] truncate whitespace-nowrap px-2 py-1 text-automl-muted-strong">{String(row[c] ?? "")}</td>
+                <td key={c} className="max-w-[160px] truncate whitespace-nowrap px-2.5 py-1.5 text-muted-foreground">
+                  {String(row[c] ?? "")}
+                </td>
               ))}
             </tr>
           ))}
@@ -109,14 +147,12 @@ function DatasetContextCard({
 }) {
   const t = useTranslations("Agent.dataset");
   const tTypes = useTranslations("Agent.problemTypes");
-  // Loại bài toán: người dùng chọn lúc tải lên, hoặc lấy từ cấu hình đã kiểm định.
   const configured = config?.config?.problem_type;
   const problemType: ProblemType = dataset.problemType ?? (isProblemType(configured) ? configured : "classification");
   const info = useGetDatasetInfoQuery(dataset.id);
   const features = useGetDatasetFeaturesQuery({ datasetId: dataset.id, problemType });
 
   const name = info.data?.data?.dataName ?? dataset.name;
-  // Backend trả thẳng { cột: có-làm-target-được } trong data.
   const columns = useMemo(() => {
     const raw = features.data?.data as unknown as Record<string, unknown> | undefined;
     const map = (raw && typeof raw.features === "object" ? raw.features : raw) as Record<string, boolean> | undefined;
@@ -135,17 +171,21 @@ function DatasetContextCard({
     <section className={cn(card, "p-3.5")}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-wide text-automl-muted">{t("inUse")}</p>
-          <p className="mt-0.5 truncate text-sm font-bold text-automl-ink">{name ?? (info.isLoading ? t("loading") : "—")}</p>
-          <p className="font-mono text-[11px] text-automl-muted" title={dataset.id}>#{shortId(dataset.id, 10)}</p>
+          <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">{t("inUse")}</p>
+          <p className="mt-0.5 truncate text-sm font-semibold text-foreground">
+            {name ?? (info.isLoading ? t("loading") : "—")}
+          </p>
+          <p className="font-mono text-[11px] text-muted-foreground" title={dataset.id}>
+            #{shortId(dataset.id, 10)}
+          </p>
         </div>
         <DatasetPicker
           disabled={busy}
           onPick={onPickDataset}
           trigger={() => (
-            <button type="button" disabled={busy} className={cn(pillButton, "shrink-0")}>
-              <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden /> {t("change")}
-            </button>
+            <Button type="button" variant="outline" size="sm" disabled={busy} className="h-7 shrink-0 rounded-full px-2.5 text-xs">
+              <ArrowRightLeft className="h-3 w-3" aria-hidden /> {t("change")}
+            </Button>
           )}
         />
       </div>
@@ -157,8 +197,10 @@ function DatasetContextCard({
       ) : (
         <>
           <fieldset className="mt-3">
-            <legend className="text-[11px] font-medium uppercase tracking-wide text-automl-muted">{t("problemType")}</legend>
-            <div className="mt-1 inline-flex rounded-lg border border-automl-line p-0.5">
+            <legend className="text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("problemType")}
+            </legend>
+            <div className="mt-1.5 flex rounded-xl bg-muted/65 p-0.5">
               {PROBLEM_TYPES.map((type) => (
                 <button
                   key={type}
@@ -166,8 +208,10 @@ function DatasetContextCard({
                   aria-pressed={problemType === type}
                   onClick={() => onProblemTypeChange(type)}
                   className={cn(
-                    "agent-focus rounded-md px-2.5 py-1 text-xs font-semibold transition-colors",
-                    problemType === type ? "bg-agent-primary-soft text-agent-primary-strong" : "text-automl-muted hover:text-automl-ink",
+                    "agent-focus flex-1 rounded-lg px-2 py-1 text-[11.5px] font-medium transition-all",
+                    problemType === type
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {tTypes(type)}
@@ -176,53 +220,54 @@ function DatasetContextCard({
             </div>
           </fieldset>
 
-          <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
-            <div>
-              <dt className="text-automl-muted">{t("currentTarget")}</dt>
-              <dd className="truncate font-semibold text-automl-ink">{target ?? t("notSet")}</dd>
+          <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-xl bg-muted/45 px-2.5 py-2">
+              <dt className="text-[10.5px] text-muted-foreground">{t("currentTarget")}</dt>
+              <dd className="mt-0.5 truncate font-semibold text-foreground">{target ?? t("notSet")}</dd>
             </div>
-            <div>
-              <dt className="text-automl-muted">{t("featureCount")}</dt>
-              <dd className="font-semibold text-automl-ink">{featureCount ?? t("notSet")}</dd>
+            <div className="rounded-xl bg-muted/45 px-2.5 py-2">
+              <dt className="text-[10.5px] text-muted-foreground">{t("featureCount")}</dt>
+              <dd className="mt-0.5 font-semibold tabular-nums text-foreground">{featureCount ?? t("notSet")}</dd>
             </div>
             {columns && (
               <>
-                <div>
-                  <dt className="text-automl-muted">{t("columns")}</dt>
-                  <dd className="font-semibold text-automl-ink">{columns.length}</dd>
+                <div className="rounded-xl bg-muted/45 px-2.5 py-2">
+                  <dt className="text-[10.5px] text-muted-foreground">{t("columns")}</dt>
+                  <dd className="mt-0.5 font-semibold tabular-nums text-foreground">{columns.length}</dd>
                 </div>
-                <div>
-                  <dt className="text-automl-muted">{t("targets")}</dt>
-                  <dd className="font-semibold text-automl-ink">{targets.length}</dd>
+                <div className="rounded-xl bg-muted/45 px-2.5 py-2">
+                  <dt className="text-[10.5px] text-muted-foreground">{t("targets")}</dt>
+                  <dd className="mt-0.5 font-semibold tabular-nums text-foreground">{targets.length}</dd>
                 </div>
               </>
             )}
             {typeof rows === "number" && (
-              <div>
-                <dt className="text-automl-muted">{t("rows")}</dt>
-                <dd className="font-semibold text-automl-ink">{rows.toLocaleString()}</dd>
+              <div className="col-span-2 rounded-xl bg-muted/45 px-2.5 py-2">
+                <dt className="text-[10.5px] text-muted-foreground">{t("rows")}</dt>
+                <dd className="mt-0.5 font-semibold tabular-nums text-foreground">{rows.toLocaleString()}</dd>
               </div>
             )}
           </dl>
 
           {features.isFetching && !columns ? (
-            <p className="mt-3 flex items-center gap-1.5 text-xs text-automl-muted">
-              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> {t("readingSchema")}
+            <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+              <span className="shimmer">{t("readingSchema")}</span>
             </p>
           ) : !columns ? (
-            <p className="mt-3 text-xs text-automl-muted">{t("noSchema")}</p>
+            <p className="mt-3 text-xs text-muted-foreground">{t("noSchema")}</p>
           ) : (
             <>
-              <ul className="mt-3 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+              <ul className="mt-3 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto scrollbar-thin">
                 {columns.map(([column, canBeTarget]) => (
                   <li
                     key={column}
                     className={cn(
-                      "rounded-md px-1.5 py-0.5 font-mono text-[11px]",
-                      column === target && "outline outline-2 outline-agent-primary",
+                      "rounded-md border px-1.5 py-0.5 font-mono text-[11px]",
+                      column === target && "ring-2 ring-agent-primary ring-offset-1 ring-offset-card",
                       canBeTarget
-                        ? "bg-agent-primary-soft text-agent-primary-strong"
-                        : "bg-automl-surface-muted text-automl-muted-strong",
+                        ? "border-agent-primary/25 bg-agent-primary-soft text-agent-primary-strong"
+                        : "border-border/60 bg-muted/60 text-muted-foreground",
                     )}
                   >
                     {column}
@@ -230,40 +275,59 @@ function DatasetContextCard({
                   </li>
                 ))}
               </ul>
-              <p className="mt-1.5 text-[11px] text-automl-muted">{t("legend")}</p>
+              <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">{t("legend")}</p>
               <PreviewTable key={dataset.id} datasetId={dataset.id} onRows={onRows} />
             </>
           )}
         </>
       )}
 
-      <Link href={`/my-datasets/${dataset.id}`} className="agent-focus mt-3 inline-flex items-center gap-1 rounded text-xs font-semibold text-agent-primary-strong hover:underline">
+      <Link
+        href={`/my-datasets/${dataset.id}`}
+        className="agent-focus mt-3 inline-flex items-center gap-1 rounded text-xs font-medium text-agent-primary-strong hover:underline"
+      >
         {t("openPage")} <ExternalLink className="h-3 w-3" aria-hidden />
       </Link>
     </section>
   );
 }
 
-// Khai báo ở cấp module: khai báo bên trong Overview thì mỗi lần render là một
-// component mới, React dựng lại nút và người dùng bàn phím mất focus.
 function OverviewRow({
   tab,
+  icon: Icon,
   label,
   onSelect,
   children,
 }: {
   tab: PanelTab;
+  icon: typeof Database;
   label: string;
   onSelect: (tab: PanelTab) => void;
   children: ReactNode;
 }) {
   const tTabs = useTranslations("Agent.panel.tabs");
   return (
-    <button type="button" onClick={() => onSelect(tab)} className={cn(card, "agent-focus block w-full p-3 text-left transition-colors hover:bg-automl-surface-muted")}>
-      <span className="text-[11px] font-medium uppercase tracking-wide text-automl-muted">{label}</span>
-      <span className="mt-1 block text-sm text-automl-ink">{children}</span>
-      <span className="sr-only"> - {tTabs(tab)}</span>
-    </button>
+    <Item
+      asChild
+      variant="outline"
+      size="sm"
+      className="group/overview cursor-pointer bg-card hover:border-agent-primary/35 hover:bg-card"
+    >
+      <button type="button" onClick={() => onSelect(tab)} className="w-full text-left">
+        <ItemMedia
+          variant="icon"
+          className="text-muted-foreground transition-colors group-hover/overview:border-agent-primary/25 group-hover/overview:bg-agent-primary-soft group-hover/overview:text-agent-primary-strong"
+        >
+          <Icon aria-hidden />
+        </ItemMedia>
+        <ItemContent>
+          <span className="text-[11px] font-medium text-muted-foreground">{label}</span>
+          <span className="truncate text-[13px] font-medium text-foreground">{children}</span>
+          <span className="sr-only"> - {tTabs(tab)}</span>
+        </ItemContent>
+        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/50 transition-transform group-hover/overview:translate-x-0.5 group-hover/overview:text-foreground" aria-hidden />
+      </button>
+    </Item>
   );
 }
 
@@ -285,37 +349,49 @@ function Overview({
   const latestDone = jobs.find((job) => job.status === "completed");
 
   return (
-    <div className="space-y-2.5">
-      <OverviewRow tab="dataset" onSelect={onSelect} label={t("dataset")}>
-        {dataset ? <span className="font-semibold">{datasetName ?? dataset.name ?? `#${shortId(dataset.id)}`}</span> : t("none")}
-      </OverviewRow>
-      <OverviewRow tab="config" onSelect={onSelect} label={t("config")}>
-        {config ? (
-          <span className="flex flex-wrap items-center gap-2">
-            <ValidationBadge valid={config.valid} />
-            {config.config?.target && <span className="font-mono text-xs">{config.config.target} · {config.config.metric_sort}</span>}
-          </span>
+    <ItemGroup className="gap-2">
+      <OverviewRow tab="dataset" icon={Database} onSelect={onSelect} label={t("dataset")}>
+        {dataset ? (
+          <span className="font-semibold">{datasetName ?? dataset.name ?? `#${shortId(dataset.id)}`}</span>
         ) : (
-          t("none")
+          <span className="text-muted-foreground">{t("none")}</span>
         )}
       </OverviewRow>
-      <OverviewRow tab="job" onSelect={onSelect} label={t("jobs")}>
-        {jobs.length ? t("jobsSummary", { active, done: jobs.length - active }) : t("none")}
+      <OverviewRow tab="config" icon={Settings2} onSelect={onSelect} label={t("config")}>
+        {config ? (
+          <span className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <ValidationBadge valid={config.valid} />
+            {config.config?.target && (
+              <span className="font-mono text-xs text-muted-foreground">
+                {config.config.target} · {config.config.metric_sort}
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">{t("none")}</span>
+        )}
       </OverviewRow>
-      <OverviewRow tab="results" onSelect={onSelect} label={t("latestResult")}>
+      <OverviewRow tab="job" icon={Workflow} onSelect={onSelect} label={t("jobs")}>
+        {jobs.length ? (
+          t("jobsSummary", { active, done: jobs.length - active })
+        ) : (
+          <span className="text-muted-foreground">{t("none")}</span>
+        )}
+      </OverviewRow>
+      <OverviewRow tab="results" icon={Trophy} onSelect={onSelect} label={t("latestResult")}>
         {latestDone ? (
-          <span className="flex flex-wrap items-center gap-2">
+          <span className="flex flex-wrap items-center gap-1.5 pt-0.5">
             <JobStatusBadge status={latestDone.status} />
-            <span className="font-semibold">{latestDone.bestModel ?? "—"}</span>
-            <span className="font-mono text-xs">
+            <span className="truncate font-semibold">{latestDone.bestModel ?? "—"}</span>
+            <span className="font-mono text-xs text-muted-foreground">
               {latestDone.metric} {formatScore(latestDone.bestScore)}
             </span>
           </span>
         ) : (
-          t("none")
+          <span className="text-muted-foreground">{t("none")}</span>
         )}
       </OverviewRow>
-    </div>
+    </ItemGroup>
   );
 }
 
@@ -356,7 +432,6 @@ export default function ContextPanel({
 }: Props) {
   const t = useTranslations("Agent.panel");
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  // Panel dựng ở hai nơi (cột phải và sheet trên màn hình nhỏ) - id phải riêng.
   const uid = useId();
   const datasetInfo = useGetDatasetInfoQuery(activeDataset?.id ?? "", { skip: !activeDataset });
 
@@ -367,20 +442,22 @@ export default function ContextPanel({
     }
     return null;
   }, [items]);
-  // Cấu hình gần nhất của CHÍNH dataset đang xem (target / số feature).
   const datasetConfig = latestConfig && activeDataset && latestConfig.datasetId === activeDataset.id ? latestConfig : null;
 
   const jobList = Object.values(jobs).sort((a, b) => (b.submittedAt ?? 0) - (a.submittedAt ?? 0));
   const completed = jobList.filter((job) => job.status === "completed");
 
-  // Tab theo mẫu WAI-ARIA: mũi tên trái/phải, Home/End chuyển tab.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = TABS.findIndex((x) => x.id === tab);
     const next =
-      event.key === "ArrowRight" ? (index + 1) % TABS.length
-        : event.key === "ArrowLeft" ? (index - 1 + TABS.length) % TABS.length
-          : event.key === "Home" ? 0
-            : event.key === "End" ? TABS.length - 1
+      event.key === "ArrowRight"
+        ? (index + 1) % TABS.length
+        : event.key === "ArrowLeft"
+          ? (index - 1 + TABS.length) % TABS.length
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? TABS.length - 1
               : -1;
     if (next < 0) return;
     event.preventDefault();
@@ -390,39 +467,73 @@ export default function ContextPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div role="tablist" aria-label={t("label")} onKeyDown={onKeyDown} className="flex gap-0.5 border-b border-automl-line p-1.5">
-        {TABS.map(({ id, icon: Icon }) => (
-          <button
-            key={id}
-            ref={(el) => {
-              tabRefs.current[id] = el;
-            }}
-            id={`${uid}-tab-${id}`}
-            role="tab"
-            type="button"
-            aria-selected={tab === id}
-            aria-controls={`${uid}-panel`}
-            tabIndex={tab === id ? 0 : -1}
-            onClick={() => onTabChange(id)}
-            className={cn(
-              "agent-focus flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition-colors duration-200",
-              tab === id ? "bg-agent-primary-soft text-agent-primary-strong" : "text-automl-muted hover:bg-automl-surface-muted",
-            )}
-          >
-            <span className="relative">
-              <Icon className="h-4 w-4" aria-hidden />
-              {id === "job" && jobList.some(isJobActive) && (
-                <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-agent-primary" aria-hidden />
-              )}
-            </span>
-            <span className="max-w-full truncate">{t(`tabs.${id}`)}</span>
-          </button>
-        ))}
+      {/* Thanh tab đồng bộ chiều cao h-12 với header trung tâm và sidebar */}
+      <div className="flex h-12 shrink-0 items-center border-b border-border/70 px-2">
+        <div
+          role="tablist"
+          aria-label={t("label")}
+          onKeyDown={onKeyDown}
+          className="flex w-full items-center gap-0.5 rounded-xl bg-muted/65 p-1"
+        >
+          {TABS.map(({ id, icon: Icon }) => {
+            const active = tab === id;
+            const label = t(`tabs.${id}`);
+            return (
+              <Tooltip key={id}>
+                <TooltipTrigger asChild>
+                  <button
+                    ref={(el) => {
+                      tabRefs.current[id] = el;
+                    }}
+                    id={`${uid}-tab-${id}`}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    aria-controls={`${uid}-panel`}
+                    aria-label={label}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => onTabChange(id)}
+                    className={cn(
+                      "agent-focus relative flex h-7 min-w-0 items-center justify-center gap-1.5 rounded-lg text-[11.5px] font-medium transition-all",
+                      active
+                        ? "shrink-0 bg-background px-2.5 text-foreground shadow-sm"
+                        : "flex-1 px-1.5 text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span className="relative shrink-0">
+                      <Icon className="h-3.5 w-3.5" aria-hidden />
+                      {id === "job" && jobList.some(isJobActive) && (
+                        <span
+                          className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-agent-primary motion-safe:animate-pulse"
+                          aria-hidden
+                        />
+                      )}
+                    </span>
+                    {active && <span className="truncate">{label}</span>}
+                  </button>
+                </TooltipTrigger>
+                {!active && <TooltipContent side="bottom">{label}</TooltipContent>}
+              </Tooltip>
+            );
+          })}
+        </div>
       </div>
 
-      <div id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-tab-${tab}`} tabIndex={0} className="agent-focus min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div
+        id={`${uid}-panel`}
+        role="tabpanel"
+        aria-labelledby={`${uid}-tab-${tab}`}
+        tabIndex={0}
+        className="agent-focus min-h-0 flex-1 space-y-3 overflow-y-auto p-3 scrollbar-thin"
+      >
         {tab === "overview" && (
-          <Overview dataset={activeDataset} datasetName={datasetInfo.data?.data?.dataName} config={latestConfig} jobs={jobList} onSelect={onTabChange} />
+          <Overview
+            dataset={activeDataset}
+            datasetName={datasetInfo.data?.data?.dataName}
+            config={latestConfig}
+            jobs={jobList}
+            onSelect={onTabChange}
+          />
         )}
 
         {tab === "dataset" &&
@@ -438,31 +549,35 @@ export default function ContextPanel({
               onRows={(rows) => onDatasetRows(activeDataset.id, rows)}
             />
           ) : (
-            <div className="space-y-3">
-              <Empty>{t("empty.dataset")}</Empty>
-              <DatasetPicker
-                disabled={busy}
-                onPick={onPickDataset}
-                trigger={() => (
-                  <button type="button" disabled={busy} className={cn(pillButton, "w-full justify-center rounded-xl py-2")}>
-                    <Database className="h-3.5 w-3.5" aria-hidden />
-                    <ChooseLabel />
-                  </button>
-                )}
-              />
-            </div>
+            <EmptyState
+              icon={Database}
+              action={
+                <DatasetPicker
+                  disabled={busy}
+                  onPick={onPickDataset}
+                  trigger={() => (
+                    <Button type="button" variant="outline" size="sm" disabled={busy} className="rounded-full">
+                      <Database className="h-3.5 w-3.5" aria-hidden />
+                      <ChooseLabel />
+                    </Button>
+                  )}
+                />
+              }
+            >
+              {t("empty.dataset")}
+            </EmptyState>
           ))}
 
         {tab === "config" &&
           (latestConfig ? (
             <>
               <ConfigSummaryCard view={latestConfig} />
-              <p className="text-[11px] text-automl-muted">
+              <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
                 <ReadOnlyLabel />
               </p>
             </>
           ) : (
-            <Empty>{t("empty.config")}</Empty>
+            <EmptyState icon={Settings2}>{t("empty.config")}</EmptyState>
           ))}
 
         {tab === "job" &&
@@ -477,7 +592,7 @@ export default function ContextPanel({
               />
             ))
           ) : (
-            <Empty>
+            <EmptyState icon={Workflow}>
               {t.rich("empty.job", {
                 link: (chunks) => (
                   <Link href="/training-history" className="agent-focus rounded font-semibold text-agent-primary-strong hover:underline">
@@ -485,7 +600,7 @@ export default function ContextPanel({
                   </Link>
                 ),
               })}
-            </Empty>
+            </EmptyState>
           ))}
 
         {tab === "results" &&
@@ -503,7 +618,7 @@ export default function ContextPanel({
               />
             ))
           ) : (
-            <Empty>{t("empty.results")}</Empty>
+            <EmptyState icon={Trophy}>{t("empty.results")}</EmptyState>
           ))}
       </div>
     </div>

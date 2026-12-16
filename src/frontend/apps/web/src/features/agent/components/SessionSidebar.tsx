@@ -1,10 +1,21 @@
 "use client";
 
-import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslations } from "next-intl";
-import { brandAssets } from "@automl/assets/brand";
-import { Loader2, MoreHorizontal, PanelLeft, Pencil, Search, SquarePen, Trash2, X } from "lucide-react";
+import {
+  Loader2,
+  MessageSquare,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Search,
+  SquarePen,
+  Trash2,
+  X,
+} from "lucide-react";
+import { Button } from "@/shared/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from "@/shared/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/components/ui/sheet";
 import {
   AlertDialog,
@@ -15,6 +26,7 @@ import {
   AlertDialogTitle,
 } from "@/shared/components/ui/alert-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/shared/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/components/ui/tooltip";
 import { cn } from "@/shared/lib/utils";
 import { deleteSession, listSessions, renameSession } from "../lib/agentApi";
 import {
@@ -59,7 +71,7 @@ const GROUPS: { key: keyof SessionGroups; label: string }[] = [
   { key: "older", label: "groupOlder" },
 ];
 
-/** Thanh bên danh sách phiên: lg trở lên là cột cố định, nhỏ hơn là ngăn kéo (cùng một state, một lần nạp). */
+/** Thanh bên danh sách phiên: tích hợp liền khối trong studio shell theo phong cách shadcn Sidebar. */
 export default function SessionSidebar({
   token,
   sessionId,
@@ -91,7 +103,6 @@ export default function SessionSidebar({
   const controller = useRef<AbortController | null>(null);
   const inFlight = useRef(false);
   const unmounted = useRef(false);
-  // Phiên đang mở TẠI LÚC xoá xong (không phải lúc bấm xác nhận): người dùng có thể đã chuyển phiên trong lúc chờ.
   const openRef = useRef(sessionId);
   openRef.current = sessionId;
   const tokenRef = useRef(token);
@@ -132,13 +143,10 @@ export default function SessionSidebar({
     void refresh();
   }, [refresh, token, historyRevision]);
 
-  // Mở phiên có chấm "có kết quả mới": xoá chấm ngay, không đợi lần tải danh sách kế tiếp.
   useEffect(() => {
     setMarks((prev) => (prev ? markNewResults(prev, itemsRef.current, sessionId) : prev));
   }, [sessionId]);
 
-  // Có ít nhất một phiên đang chạy (lượt chat hoặc job nền, §7.7 mục 2): hỏi lại mỗi ACTIVE_POLL_MS khi tab đang hiện,
-  // và hỏi lại một lần ngay khi người dùng quay lại tab, để cập nhật trạng thái active và chấm "có kết quả mới".
   const hasActive = useMemo(() => items.some((s) => s.active), [items]);
   useEffect(() => {
     if (!hasActive) return;
@@ -204,7 +212,7 @@ export default function SessionSidebar({
       setRowError(null);
       const id = item.session_id;
       const setTitle = (value: string) => setItems((prev) => prev.map((s) => (s.session_id === id ? { ...s, title: value } : s)));
-      setTitle(title); // lạc quan
+      setTitle(title);
       try {
         await renameSession(tokenRef.current, id, title);
         if (!unmounted.current) void refresh();
@@ -269,44 +277,69 @@ export default function SessionSidebar({
 
   const renderExpanded = (isMobile: boolean) => (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Thanh đầu kiểu Gemini: [Logo HAutoML] bên trái, [Tìm kiếm] + [Thu gọn/Đóng] bên phải */}
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-3">
-        <div className="flex min-w-0 items-center gap-2.5 pl-0.5">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white p-1 shadow-xs ring-1 ring-slate-200/80 dark:bg-white/10 dark:ring-white/15">
-            <Image src={brandAssets.logoNoText} alt="HAutoML" width={20} height={20} className="h-5 w-5 object-contain" />
-          </span>
-          <span className="truncate text-[15px] font-bold tracking-tight text-automl-ink">HAutoML</span>
-        </div>
+      {/* Header đồng bộ chiều cao h-12 với thanh đầu của khung chat */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
+        <span className="truncate pl-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {t("title")}
+        </span>
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={toggleSearch}
-            aria-label={t("search")}
-            aria-pressed={searchOpen}
-            title={t("search")}
-            className={cn(
-              "agent-focus inline-flex h-8 w-8 items-center justify-center rounded-lg text-automl-muted-strong transition-colors hover:bg-automl-surface-muted hover:text-automl-ink",
-              searchOpen && "bg-automl-surface-muted text-automl-ink",
-            )}
-          >
-            <Search className="h-4 w-4" aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={() => (isMobile ? onMobileOpenChange(false) : setCollapsed(true))}
-            aria-label={isMobile ? t("close") : t("collapse")}
-            title={isMobile ? t("close") : t("collapse")}
-            className="agent-focus inline-flex h-8 w-8 items-center justify-center rounded-lg text-automl-muted-strong transition-colors hover:bg-automl-surface-muted hover:text-automl-ink"
-          >
-            <PanelLeft className="h-4 w-4" aria-hidden />
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={toggleSearch}
+                aria-label={t("search")}
+                aria-pressed={searchOpen}
+                className={cn(
+                  "rounded-lg text-muted-foreground hover:text-foreground",
+                  searchOpen && "bg-muted text-foreground",
+                )}
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{t("search")}</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => (isMobile ? onMobileOpenChange(false) : setCollapsed(true))}
+                aria-label={isMobile ? t("close") : t("collapse")}
+                className="rounded-lg text-muted-foreground hover:text-foreground"
+              >
+                <PanelLeftClose className="h-4 w-4" aria-hidden />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{isMobile ? t("close") : t("collapse")}</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 
-      {searchOpen && (
-        <div className="shrink-0 px-3 pb-1.5 pt-1">
-          <div className="flex items-center gap-1.5 rounded-xl border border-automl-line bg-automl-surface-muted/60 px-2.5 py-1.5 focus-within:border-agent-primary">
-            <Search className="h-3.5 w-3.5 shrink-0 text-automl-muted" aria-hidden />
+      {/* Nút Cuộc trò chuyện mới + ô tìm kiếm */}
+      <div className="shrink-0 space-y-2 p-2.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            onNewChat();
+            onMobileOpenChange(false);
+          }}
+          disabled={newChatDisabled}
+          className="h-9 w-full justify-start gap-2 rounded-xl border-border/80 bg-background/90 px-3 text-[13px] font-medium text-foreground shadow-none hover:border-agent-primary/40 hover:bg-background"
+        >
+          <SquarePen className="h-3.5 w-3.5 text-agent-primary-strong" aria-hidden />
+          <span className="truncate">{t("newChat")}</span>
+        </Button>
+
+        {searchOpen && (
+          <div className="flex items-center gap-1.5 rounded-xl border border-border/80 bg-background px-2.5 py-1.5 focus-within:border-agent-primary/60 focus-within:ring-2 focus-within:ring-agent-primary/15">
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <input
               ref={searchInputRef}
               type="text"
@@ -321,7 +354,7 @@ export default function SessionSidebar({
               }}
               placeholder={t("searchPlaceholder")}
               aria-label={t("searchPlaceholder")}
-              className="min-w-0 flex-1 bg-transparent text-xs text-automl-ink placeholder:text-automl-muted focus:outline-none"
+              className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
             />
             <button
               type="button"
@@ -330,61 +363,58 @@ export default function SessionSidebar({
                 setSearchOpen(false);
               }}
               aria-label={t("searchClear")}
-              className="agent-focus rounded p-0.5 text-automl-muted hover:text-automl-ink"
+              className="agent-focus rounded p-0.5 text-muted-foreground hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           </div>
-        </div>
-      )}
-
-      <div className="shrink-0 px-2 pb-2 pt-1">
-        <button
-          type="button"
-          onClick={() => {
-            onNewChat();
-            onMobileOpenChange(false);
-          }}
-          disabled={newChatDisabled}
-          className="agent-focus flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-automl-ink transition-colors duration-150 hover:bg-automl-surface-muted disabled:opacity-40"
-        >
-          <SquarePen className="h-4 w-4 shrink-0" aria-hidden />
-          <span className="truncate">{t("newChat")}</span>
-        </button>
+        )}
       </div>
-      <nav aria-label={t("label")} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+
+      <nav aria-label={t("label")} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scrollbar-thin">
         {status === "loading" && items.length === 0 ? (
-          <div role="status" aria-label={t("loading")} className="space-y-2 px-1 pt-1">
+          <div role="status" aria-label={t("loading")} className="space-y-1.5 px-1 pt-1">
             {[0, 1, 2, 3, 4].map((i) => (
-              <div key={i} className="h-8 animate-pulse rounded-lg bg-automl-surface-muted motion-reduce:animate-none" />
+              <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/70 motion-reduce:animate-none" />
             ))}
           </div>
         ) : (
           <>
             {status === "unavailable" && (
-              <div role="status" className="mx-1 mb-2 flex items-center justify-between gap-2 rounded-lg bg-automl-surface-muted px-3 py-2 text-xs text-automl-muted">
+              <div role="status" className="mx-1 mb-2 flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/80 px-3 py-2 text-xs text-muted-foreground">
                 <span className="min-w-0">{t("unavailable")}</span>
-                <button type="button" onClick={() => void refresh()} className="agent-focus shrink-0 rounded-md font-semibold text-agent-primary-strong hover:underline">
+                <button type="button" onClick={() => void refresh()} className="agent-focus shrink-0 rounded font-semibold text-agent-primary-strong hover:underline">
                   {t("retry")}
                 </button>
               </div>
             )}
             {status === "error" && (
-              <div role="status" className="mx-1 mb-2 flex items-center justify-between gap-2 rounded-lg bg-agent-warning-soft px-3 py-2 text-xs text-agent-warning">
+              <div role="status" className="mx-1 mb-2 flex items-center justify-between gap-2 rounded-xl border border-agent-warning/30 bg-agent-warning-soft px-3 py-2 text-xs text-agent-warning">
                 <span className="min-w-0">{t("loadFailed")}</span>
-                <button type="button" onClick={() => void refresh()} className="agent-focus shrink-0 rounded-md font-semibold hover:underline">
+                <button type="button" onClick={() => void refresh()} className="agent-focus shrink-0 rounded font-semibold hover:underline">
                   {t("retry")}
                 </button>
               </div>
             )}
-            {status === "ready" && items.length === 0 && <p className="px-3 py-4 text-xs text-automl-muted">{t("empty")}</p>}
+            {status === "ready" && items.length === 0 && (
+              <Empty className="mx-1 mt-2 border-border/60 bg-transparent px-3 py-7">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon" className="h-8 w-8 rounded-lg [&_svg]:h-4 [&_svg]:w-4">
+                    <MessageSquare />
+                  </EmptyMedia>
+                  <EmptyDescription>{t("empty")}</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
             {status === "ready" && items.length > 0 && filteredItems.length === 0 && (
-              <p className="px-3 py-4 text-xs text-automl-muted">{t("searchEmpty")}</p>
+              <p className="px-3 py-5 text-center text-xs text-muted-foreground">{t("searchEmpty")}</p>
             )}
             {GROUPS.map(({ key, label }) =>
               groups[key].length === 0 ? null : (
                 <section key={key} className="mb-3">
-                  <h3 className="px-3 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wide text-automl-muted">{t(label)}</h3>
+                  <h3 className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-muted-foreground/80">
+                    {t(label)}
+                  </h3>
                   <ul className="space-y-0.5">
                     {groups[key].map((item) => (
                       <SessionRow
@@ -412,15 +442,17 @@ export default function SessionSidebar({
               ),
             )}
             {nextBefore !== null && status === "ready" && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 onClick={() => void loadMore()}
                 disabled={loadingMore}
-                className="agent-focus mx-1 flex w-[calc(100%-0.5rem)] items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-automl-muted-strong hover:bg-automl-surface-muted disabled:opacity-60"
+                className="mt-1 w-full rounded-xl text-xs text-muted-foreground hover:text-foreground"
               >
                 {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}
                 {loadingMore ? t("loadingMore") : t("loadMore")}
-              </button>
+              </Button>
             )}
           </>
         )}
@@ -429,38 +461,58 @@ export default function SessionSidebar({
   );
 
   const collapsedRail = (
-    <div className="flex h-full flex-col items-center gap-1.5 py-3">
-      <button
-        type="button"
-        onClick={() => setCollapsed(false)}
-        aria-label={t("expand")}
-        title={t("expand")}
-        className="agent-focus inline-flex h-9 w-9 items-center justify-center rounded-xl text-automl-muted-strong transition-colors hover:bg-automl-surface-muted hover:text-automl-ink"
-      >
-        <PanelLeft className="h-4 w-4" aria-hidden />
-      </button>
-      <button
-        type="button"
-        onClick={onNewChat}
-        disabled={newChatDisabled}
-        aria-label={t("newChat")}
-        title={t("newChat")}
-        className="agent-focus inline-flex h-9 w-9 items-center justify-center rounded-xl text-automl-ink transition-colors hover:bg-automl-surface-muted disabled:opacity-40"
-      >
-        <SquarePen className="h-4 w-4" aria-hidden />
-      </button>
-      <button
-        type="button"
-        onClick={() => {
-          setCollapsed(false);
-          setSearchOpen(true);
-        }}
-        aria-label={t("search")}
-        title={t("search")}
-        className="agent-focus inline-flex h-9 w-9 items-center justify-center rounded-xl text-automl-muted-strong transition-colors hover:bg-automl-surface-muted hover:text-automl-ink"
-      >
-        <Search className="h-4 w-4" aria-hidden />
-      </button>
+    <div className="flex h-full flex-col items-center gap-1.5 py-2">
+      <div className="flex h-10 w-full items-center justify-center border-b border-border/70 pb-2">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setCollapsed(false)}
+              aria-label={t("expand")}
+              className="rounded-lg text-muted-foreground hover:text-foreground"
+            >
+              <PanelLeftOpen className="h-4 w-4" aria-hidden />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{t("expand")}</TooltipContent>
+        </Tooltip>
+      </div>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onNewChat}
+            disabled={newChatDisabled}
+            aria-label={t("newChat")}
+            className="mt-1 rounded-lg text-agent-primary-strong hover:bg-agent-primary-soft"
+          >
+            <SquarePen className="h-4 w-4" aria-hidden />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="right">{t("newChat")}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => {
+              setCollapsed(false);
+              setSearchOpen(true);
+            }}
+            aria-label={t("search")}
+            className="rounded-lg text-muted-foreground hover:text-foreground"
+          >
+            <Search className="h-4 w-4" aria-hidden />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="right">{t("search")}</TooltipContent>
+      </Tooltip>
     </div>
   );
 
@@ -469,8 +521,8 @@ export default function SessionSidebar({
       <aside
         aria-label={t("label")}
         className={cn(
-          "hidden shrink-0 overflow-hidden rounded-3xl border border-automl-line bg-automl-surface shadow-sm transition-[width] duration-200 lg:block",
-          collapsed ? "w-14" : "w-[268px]",
+          "hidden shrink-0 overflow-hidden border-r border-border/70 bg-muted/25 transition-[width] duration-200 dark:bg-muted/15 lg:block",
+          collapsed ? "w-[52px]" : "w-[260px]",
         )}
       >
         {collapsed ? collapsedRail : renderExpanded(false)}
@@ -501,23 +553,25 @@ export default function SessionSidebar({
             </p>
           )}
           <AlertDialogFooter>
-            <button
+            <Button
               type="button"
+              variant="outline"
               onClick={() => setDeleting(null)}
               disabled={deleteBusy}
-              className="agent-focus rounded-xl border border-automl-line bg-automl-surface px-4 py-2 text-sm font-semibold text-automl-ink hover:bg-automl-surface-muted disabled:opacity-50"
+              className="rounded-xl"
             >
               {t("deleteCancel")}
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
+              variant="destructive"
               onClick={() => void confirmDelete()}
               disabled={deleteBusy}
-              className="agent-focus inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-60"
+              className="rounded-xl"
             >
               {deleteBusy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
               {t("deleteConfirm")}
-            </button>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -556,8 +610,10 @@ function SessionRow({
     <li>
       <div
         className={cn(
-          "group flex items-center gap-1 rounded-lg pr-1 transition-colors duration-150",
-          selected ? "bg-agent-primary-soft text-agent-primary-strong" : "text-automl-ink hover:bg-automl-surface-muted",
+          "group flex items-center gap-0.5 rounded-xl pr-1 transition-colors duration-150",
+          selected
+            ? "bg-background text-foreground shadow-sm ring-1 ring-border/75"
+            : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
         )}
       >
         {renaming ? (
@@ -569,12 +625,17 @@ function SessionRow({
               onClick={onOpen}
               aria-current={selected ? "true" : undefined}
               title={title}
-              className="agent-focus flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-left text-sm"
+              className="agent-focus flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[13px]"
             >
               {item.active && (
-                <span role="img" aria-label={t("active")} title={t("active")} className="h-2 w-2 shrink-0 rounded-full bg-agent-primary motion-safe:animate-pulse" />
+                <span
+                  role="img"
+                  aria-label={t("active")}
+                  title={t("active")}
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-agent-primary motion-safe:animate-pulse"
+                />
               )}
-              <span className={cn("truncate", selected && "font-semibold")}>{title}</span>
+              <span className={cn("truncate", selected && "font-semibold text-foreground")}>{title}</span>
               {hasNewResult && (
                 <span
                   role="img"
@@ -589,18 +650,18 @@ function SessionRow({
                 <button
                   type="button"
                   aria-label={t("menu")}
-                  className="agent-focus shrink-0 rounded-md p-1.5 text-automl-muted opacity-100 hover:bg-automl-surface hover:text-automl-ink lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100 data-[state=open]:opacity-100"
+                  className="agent-focus shrink-0 rounded-lg p-1 text-muted-foreground opacity-100 transition-opacity hover:bg-muted hover:text-foreground lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100 data-[state=open]:opacity-100"
                 >
-                  <MoreHorizontal className="h-4 w-4" aria-hidden />
+                  <MoreHorizontal className="h-3.5 w-3.5" aria-hidden />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
-                <DropdownMenuItem onSelect={onStartRename}>
-                  <Pencil className="mr-2 h-4 w-4" aria-hidden />
+              <DropdownMenuContent align="end" onCloseAutoFocus={(e) => e.preventDefault()} className="rounded-xl">
+                <DropdownMenuItem onSelect={onStartRename} className="rounded-lg text-xs">
+                  <Pencil className="mr-2 h-3.5 w-3.5" aria-hidden />
                   {t("rename")}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={onDelete} className="text-red-600 focus:text-red-600">
-                  <Trash2 className="mr-2 h-4 w-4" aria-hidden />
+                <DropdownMenuItem onSelect={onDelete} className="rounded-lg text-xs text-red-600 focus:text-red-600">
+                  <Trash2 className="mr-2 h-3.5 w-3.5" aria-hidden />
                   {t("delete")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -609,7 +670,7 @@ function SessionRow({
         )}
       </div>
       {error && (
-        <p role="alert" className="px-3 pt-0.5 text-[11px] text-agent-warning">
+        <p role="alert" className="px-2.5 pt-0.5 text-[11px] text-agent-warning">
           {error}
         </p>
       )}
@@ -628,7 +689,7 @@ function RenameInput({ initial, onCommit, onCancel }: { initial: string; onCommi
   const finish = (save: boolean) => {
     if (done.current) return;
     const title = clampTitle(value);
-    if (save && title === null) return; // Enter với tên không hợp lệ: ở lại để sửa.
+    if (save && title === null) return;
     done.current = true;
     if (save && title !== null) onCommit(title);
     else onCancel();
@@ -655,7 +716,7 @@ function RenameInput({ initial, onCommit, onCancel }: { initial: string; onCommi
         onBlur={() => finish(valid)}
         aria-label={t("renameLabel")}
         aria-invalid={!valid}
-        className="agent-focus w-full rounded-md border border-automl-line bg-automl-surface px-2 py-1 text-sm text-automl-ink"
+        className="agent-focus w-full rounded-lg border border-agent-primary/50 bg-background px-2 py-1 text-xs text-foreground"
       />
       {tooLong && <p className="px-1 pt-0.5 text-[11px] text-agent-warning">{t("renameTooLong", { max: MAX_TITLE_LENGTH })}</p>}
     </div>
