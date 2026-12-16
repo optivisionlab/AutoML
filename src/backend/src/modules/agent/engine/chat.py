@@ -49,7 +49,7 @@ from src.modules.agent.engine.agent_openai import (
 from src.modules.agent.clients.api_client import HAutoMLClient
 from src.modules.agent.engine.events import EventBus
 from src.modules.agent.engine.prompts import MANAGER, SUBAGENTS, SYSTEM_PROMPT, title
-from src.modules.agent.engine.team import AgentTeam
+from src.modules.agent.engine.team import AgentTeam, _user_text
 from src.modules.agent.jobs.watcher import JobWatcher
 
 
@@ -169,6 +169,32 @@ def _strip_event_details(text: str) -> str:
     """Bỏ phần JSON chi tiết của dòng sự kiện job, giữ câu tóm tắt."""
     return "\n".join(line.split(_EVENT_DETAIL)[0] for line in (text or "").splitlines())
 
+
+def _cap_old_turns(compacted: list[dict]) -> list[dict]:
+    """Lịch sử đã gọn (cặp user / assistant) giữ tối đa _MAX_OLD_TURNS lượt cuối, kèm một dòng báo đã lược."""
+    starts_old = [i for i, m in enumerate(compacted) if m["role"] == "user"]
+    if len(starts_old) <= _MAX_OLD_TURNS:
+        return compacted
+    dropped = len(starts_old) - _MAX_OLD_TURNS
+    return [
+        {"role": "user", "content": f"(Hệ thống đã lược bớt {dropped} lượt cũ nhất của cuộc trò chuyện.)"},
+        {"role": "assistant", "content": "(Đã ghi nhận.)"},
+        *compacted[starts_old[-_MAX_OLD_TURNS]:],
+    ]
+
+
+def history_from_turns(turns) -> list[dict]:
+    """
+    Lịch sử Manager dựng chỉ từ các cặp (câu người dùng, câu trả lời): system prompt + đúng dạng lượt CŨ mà compaction
+    tạo ra (_compact_turns), tối đa _MAX_OLD_TURNS lượt. Dùng khi snapshot phiên hỏng: service dựng lại từ nhật ký.
+    """
+    compacted = []
+    for question, answer in turns:
+        compacted.append({"role": "user", "content": _clip(_strip_event_details(question))})
+        compacted.append({"role": "assistant", "content": _clip(answer or "(không có nội dung)")})
+    return [{"role": "system", "content": SYSTEM_PROMPT}, *_cap_old_turns(compacted)]
+
+
 class ChatSession:
     """
     Một phiên chat: lịch sử hội thoại của Agent Manager + mọi thứ sống xuyên suốt.
@@ -232,10 +258,13 @@ class ChatSession:
         # đặt lại bằng session_id của nó để hai bên khớp nhau.
         self.trace_session_id = uuid.uuid4().hex
         self.events = EventBus()
+        # Nhật ký sự kiện của phiên (event_log.EventLogWriter, service gắn khi lưu phiên vào MongoDB); None = không ghi.
+        self.event_log = None
         if verbose:
             self.events.subscribe(_print_event)
         self.team = AgentTeam(self)
-        self.watcher = JobWatcher(self.api, self.events.emit, on_finish=self._on_job_finished)
+        # Watcher (như team và thẻ xác nhận) phát qua self.events TẠI LÚC PHÁT: thay bus (use_event_bus) là cả ba theo.
+        self.watcher = JobWatcher(self.api, self._emit, on_finish=self._on_job_finished)
 
         # LLM không có tool đăng nhập, nên token phải được đặt ở đây.
         if access_token:
@@ -265,8 +294,29 @@ class ChatSession:
     def llm(self, client) -> None:
         self._llm = client
 
+    def _emit(self, type: str, **data) -> dict:
+        return self.events.emit(type, **data)
+
+    def use_event_bus(self, bus: EventBus) -> None:
+        """
+        Thay kênh sự kiện - khi nạp lại phiên cũ: EventBus(start_seq=...) để seq tiếp tục sau mọi seq đã lưu. Listener
+        của bus cũ (in ra terminal, nhật ký) chuyển sang bus mới; watcher, team và thẻ xác nhận phát qua self.events
+        nên tự theo. Chỉ gọi lúc dựng phiên (chưa có lượt / job nào chạy).
+        """
+        for listener in self.events.listeners():
+            bus.subscribe(listener)
+        self.events = bus
+
+    def attach_event_log(self, writer) -> None:
+        """Ghi nhật ký sự kiện của phiên (writer là listener của bus; đóng cùng phiên)."""
+        self.event_log = writer
+        self.events.subscribe(writer)
+
     def close(self) -> None:
         self.watcher.stop()
+        if self.event_log is not None:
+            # Ghi nốt sự kiện đang chờ rồi rời thread ghi nền.
+            self.event_log.close()
         self.api.close()
 
     def reset(self) -> None:
@@ -332,15 +382,7 @@ class ChatSession:
                 compacted.append({"role": "user", "content": _clip(_strip_event_details(message.get("content")))})
             elif role == "assistant" and not message.get("tool_calls"):
                 compacted.append({"role": "assistant", "content": _clip(message.get("content") or "(không có nội dung)")})
-        starts_old = [i for i, m in enumerate(compacted) if m["role"] == "user"]
-        if len(starts_old) > _MAX_OLD_TURNS:
-            dropped = len(starts_old) - _MAX_OLD_TURNS
-            compacted = [
-                {"role": "user", "content": f"(Hệ thống đã lược bớt {dropped} lượt cũ nhất của cuộc trò chuyện.)"},
-                {"role": "assistant", "content": "(Đã ghi nhận.)"},
-                *compacted[starts_old[-_MAX_OLD_TURNS]:],
-            ]
-        self.messages = [self.messages[0], *compacted, *self.messages[cut:]]
+        self.messages = [self.messages[0], *_cap_old_turns(compacted), *self.messages[cut:]]
 
     def recent_user_messages(self, limit: int) -> list[str]:
         """
@@ -571,7 +613,8 @@ class ChatSession:
         self._turn_start = self.usage["total_tokens"]
         self._turn_tool_calls = 0
         self.messages.append({"role": "user", "content": user_message})
-        self.events.emit("turn_start", agent=MANAGER, turn_id=turn_id)
+        # message: câu người dùng gõ (bỏ các dòng [Sự kiện] chèn vào) - nhật ký phát lại được lượt này.
+        started = self.events.emit("turn_start", agent=MANAGER, turn_id=turn_id, message=_user_text(user_message).strip())
 
         # Gộp mọi bước của lượt này - kể cả của sub-agent - vào một trace, để
         # Langfuse cộng được tổng chi phí và thấy được ai làm gì (xem tracing.py).
@@ -603,18 +646,18 @@ class ChatSession:
             # Việc sub-agent đã làm xong (vd thẻ xác nhận đã tạo) vẫn giữ nguyên.
             if isinstance(error, TurnCancelled):
                 answer = "Đã dừng theo yêu cầu của bạn. Những việc đã làm xong trước lúc dừng vẫn giữ nguyên."
-                self.events.emit("turn_cancelled", agent=MANAGER, error=str(error))
+                self.events.emit("turn_cancelled", agent=MANAGER, error=str(error), turn_id=turn_id)
             elif isinstance(error, TurnDeadlineExceeded):
                 answer = (
                     f"Yêu cầu này chạy quá lâu nên tôi đã dừng lại ({error}). Bạn thử lại sau, hoặc chia thành từng bước."
                 )
-                self.events.emit("turn_budget_exceeded", agent=MANAGER, error=str(error))
+                self.events.emit("turn_budget_exceeded", agent=MANAGER, error=str(error), turn_id=turn_id)
             else:
                 answer = (
                     "Yêu cầu này tốn quá nhiều xử lý nên tôi đã dừng lại "
                     f"({error}). Bạn thử hỏi cụ thể hơn, hoặc chia thành từng bước."
                 )
-                self.events.emit("turn_budget_exceeded", agent=MANAGER, error=str(error))
+                self.events.emit("turn_budget_exceeded", agent=MANAGER, error=str(error), turn_id=turn_id)
             self.messages.append({"role": "assistant", "content": answer})
         except Exception as error:
             # Bỏ dở lượt này khỏi lịch sử, kể cả tin của người dùng: để lại thì
@@ -645,8 +688,17 @@ class ChatSession:
         # qua kênh nền - lượt chat chạy xong trên server và đã vào lịch sử của agent.
         self.events.emit(
             "turn_done", agent=MANAGER, total_tokens=self.usage["total_tokens"], reply=answer, turn_id=turn_id,
+            agents=self._agents_since(started["seq"]),
         )
         return answer
+
+    def _agents_since(self, seq: int) -> list[str]:
+        """Sub-agent được giao việc từ sau seq (theo thứ tự, không trùng) - như `agents` trong ChatResponse."""
+        agents: list[str] = []
+        for event in self.events.since(seq):
+            if event["type"] == "agent_start" and event.get("agent") not in agents:
+                agents.append(event["agent"])
+        return agents
 
 
 def _print_event(event: dict) -> None:

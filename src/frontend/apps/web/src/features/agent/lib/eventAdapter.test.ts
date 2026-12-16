@@ -771,3 +771,117 @@ test("danh sách chụp TRƯỚC khi thẻ ra đời không làm thẻ hết hi�
   actions = applyActionEvent(actions, { seq: 13, type: "action_resolved", action_id: "act-1", status: "rejected" });
   assert.equal(reconcileActions(actions, [PENDING], 14)["act-1"].status, "rejected");
 });
+
+// ------------------------------------------------------------------ thẻ sau khi server nạp lại phiên (§7.6)
+
+const card = (actions: Record<string, PendingActionView>, change: Partial<PendingActionView>) => ({
+  ...actions,
+  "act-1": { ...actions["act-1"], ...change },
+});
+
+test("reconcile: server cấp token mới cho thẻ đang chờ (nạp lại phiên) -> thẻ nhận token mới, vẫn chờ", () => {
+  const actions = applyActionEvent({}, { seq: 3, ...PENDING });
+  const next = reconcileActions(actions, [{ ...PENDING, token: "tok-new" }], 20);
+  assert.equal(next["act-1"].token, "tok-new");
+  assert.equal(next["act-1"].status, "pending");
+  assert.equal(next["act-1"].order, actions["act-1"].order);
+  // Cùng token: không đổi gì (giữ nguyên object, không vẽ lại).
+  assert.equal(reconcileActions(next, [{ ...PENDING, token: "tok-new" }], 21), next);
+});
+
+test("reconcile: thẻ bị server từ chối token (bad_token) nhận token mới và hết cờ chờ làm mới", () => {
+  const stale = card(applyActionEvent({}, PENDING), { status: "pending", staleToken: true, error: "Mã xác nhận không đúng." });
+  const next = reconcileActions(stale, [{ ...PENDING, token: "tok-new" }]);
+  assert.equal(next["act-1"].status, "pending");
+  assert.equal(next["act-1"].token, "tok-new");
+  assert.equal(next["act-1"].staleToken, undefined);
+  assert.equal(next["act-1"].error, undefined);
+  // Danh sách CŨ (vẫn token đã bị từ chối) không xoá cờ: chờ danh sách mới.
+  assert.equal(reconcileActions(stale, [PENDING])["act-1"].staleToken, true);
+});
+
+test("reconcile: thẻ hết hiệu lực vì bad_token / vì danh sách cũ được hồi sinh với token mới", () => {
+  const badToken = card(applyActionEvent({}, PENDING), { status: "expired", staleToken: true, error: "Mã xác nhận không đúng." });
+  const revived = reconcileActions(badToken, [{ ...PENDING, token: "tok-new" }]);
+  assert.equal(revived["act-1"].status, "pending");
+  assert.equal(revived["act-1"].token, "tok-new");
+  assert.equal(revived["act-1"].staleToken, undefined);
+  assert.equal(revived["act-1"].error, undefined);
+  const reconciled = card(applyActionEvent({}, PENDING), { status: "expired", reconciled: true });
+  const back = reconcileActions(reconciled, [{ ...PENDING, token: "tok-new" }]);
+  assert.equal(back["act-1"].status, "pending");
+  assert.equal(back["act-1"].token, "tok-new");
+  assert.equal(back["act-1"].reconciled, undefined);
+});
+
+test("reconcile: không bao giờ hồi sinh / đổi token thẻ đã xác nhận, đã từ chối, đang gửi, xong hay server báo hết hạn", () => {
+  const base = applyActionEvent({}, PENDING);
+  for (const status of ["submitting", "done", "failed", "rejected", "superseded", "expired"] as const) {
+    const actions = card(base, { status });
+    const next = reconcileActions(actions, [{ ...PENDING, token: "tok-new" }]);
+    assert.equal(next["act-1"].status, status, status);
+    assert.equal(next["act-1"].token, "tok-1", status);
+  }
+});
+
+test("seq: server tụt seq (chết rồi nạp lại phiên, sự kiện chưa kịp ghi bị mất) -> quên các seq phía trên, nhận lại seq dùng lại", () => {
+  const tracker = createSeqTracker();
+  for (let s = 1; s <= 105; s += 1) tracker.accept(s);
+  assert.equal(tracker.rewind(105), false); // không tụt: giữ nguyên
+  assert.equal(tracker.rewind(200), false);
+  assert.equal(tracker.rewind(undefined), false);
+  assert.equal(tracker.rewind(Number.NaN), false);
+  assert.equal(tracker.last, 105);
+  assert.equal(tracker.rewind(100), true);
+  assert.equal(tracker.last, 100);
+  assert.equal(tracker.accept(100), false); // đã nhận, vẫn là trùng
+  assert.equal(tracker.accept(101), true); // seq dùng lại của bus mới: sự kiện MỚI
+  assert.equal(tracker.accept(101), false);
+  assert.equal(tracker.last, 101);
+});
+
+// --- Thẻ đã xử lý không bám cuối khung chat qua các lượt sau (khớp với lúc tải lại: chỉ thẻ còn chờ được dựng) ---
+import { hideResolvedActions } from "./actions";
+
+function viewCard(actionId: string, status: PendingActionView["status"], order: number, extra: Partial<PendingActionView> = {}): PendingActionView {
+  return {
+    actionId,
+    kind: "train",
+    token: `tok-${actionId}`,
+    status,
+    summary: {} as PendingActionView["summary"],
+    offersAutoActivate: false,
+    order,
+    ...extra,
+  };
+}
+
+test("hideResolvedActions: lượt mới bắt đầu thì ẩn thẻ đã xử lý, giữ thẻ đang chờ / đang gửi", () => {
+  const actions = {
+    a: viewCard("a", "done", 1),
+    b: viewCard("b", "rejected", 2),
+    c: viewCard("c", "pending", 3),
+    d: viewCard("d", "submitting", 4),
+    e: viewCard("e", "failed", 5),
+  };
+  assert.deepEqual(visibleActions(actions).map((a) => a.actionId), ["a", "b", "c", "d", "e"]);
+  const hidden = hideResolvedActions(actions);
+  assert.deepEqual(visibleActions(hidden).map((a) => a.actionId), ["c", "d"]);
+  // Thẻ vẫn còn trong state: action_pending phát lại không tạo lại thẻ đã ẩn.
+  assert.equal(applyActionEvent(hidden, { type: "action_pending", action_id: "a", seq: 9 } as AgentEvent), hidden);
+});
+
+test("hideResolvedActions: không có gì để ẩn thì trả nguyên object (không render lại)", () => {
+  const actions = { c: viewCard("c", "pending", 1) };
+  assert.equal(hideResolvedActions(actions), actions);
+  const hiddenOnce = hideResolvedActions({ a: viewCard("a", "done", 1) });
+  assert.equal(hideResolvedActions(hiddenOnce), hiddenOnce);
+});
+
+test("hideResolvedActions: thẻ bị reconcile đánh dấu hết rồi ẩn, server còn báo chờ thì hồi sinh và hiện lại", () => {
+  const hidden = hideResolvedActions({ a: viewCard("a", "expired", 1, { reconciled: true }) });
+  assert.deepEqual(visibleActions(hidden), []);
+  const revived = reconcileActions(hidden, [{ action_id: "a", kind: "train", token: "tok-new", summary: {} }]);
+  assert.equal(revived.a.status, "pending");
+  assert.deepEqual(visibleActions(revived).map((a) => a.actionId), ["a"]);
+});

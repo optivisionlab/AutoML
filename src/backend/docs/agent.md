@@ -62,9 +62,12 @@ src/backend/src/modules/agent/      ← module của backend, gắn vào src/mai
 │   └── tools.py       ← Python thuần. Chuẩn hoá kết quả, che token, không raise
 │      │
 │      ▼
+├── repository.py      ← tầng MongoDB: phiên (tbl_AgentSession), nhật ký (tbl_AgentEvent), watch (tbl_AgentWatch)
+├── persistence.py     ← snapshot trí nhớ làm việc của phiên (JSON thuần) để lưu / nạp lại
+├── event_log.py       ← ghi nhật ký sự kiện hiển thị của phiên (nền, theo lô) để phát lại lịch sử
 ├── jobs/
 │   ├── watcher.py     ← theo dõi job nền, kiểm định kết quả theo R
-│   └── watch_store.py ← lưu job đang theo dõi ra SQLite (khi đặt AGENT_STATE_DIR)
+│   └── watch_store.py ← lưu job đang theo dõi vào MongoDB `tbl_AgentWatch` (sống qua restart)
 ├── clients/
 │   ├── api_client.py  ← chỗ DUY NHẤT gửi HTTP tới API backend
 │   ├── providers.py   ← dựng client theo provider, bật Langfuse
@@ -119,6 +122,13 @@ LLM_PROVIDER=google
 GEMINI_API_KEY=...
 ```
 
+Lưu phiên (xem "Lưu phiên và lịch sử chat"):
+
+```dotenv
+AGENT_SESSION_TTL_DAYS=30      # phiên chat hết hạn (và bị MongoDB xoá) sau chừng này ngày kể từ lần dùng cuối; sai / thiếu -> 30
+# AGENT_SESSION_STORE=memory   # chỉ lưu RAM (CLI, test): không có lịch sử, API lịch sử trả 503
+```
+
 Nên **để trống `LLM_MODEL`** - khi đó mỗi provider tự dùng model mặc định đúng
 của mình. Nếu đặt cứng, slug phải thuộc về provider đang chọn, nếu không sẽ gửi
 slug của bên này tới endpoint của bên kia:
@@ -137,7 +147,7 @@ thật không bị commit.
 
 | Biến | Ý nghĩa |
 |---|---|
-| `LLM_PROVIDER` | `openrouter` (mặc định), `google`, `openai`, `fpt`, `azure` |
+| `LLM_PROVIDER` | `openrouter` (mặc định), `google`, `openai`, `fpt`, `azure`, `ollama` |
 | `LLM_MODEL` | Slug model, mặc định theo provider |
 | `OPENROUTER_API_KEY` | Key OpenRouter |
 | `GEMINI_API_KEY` | Key Google AI Studio (hoặc `GOOGLE_API_KEY`) |
@@ -197,6 +207,82 @@ Hai lưu ý:
 Slug model thay đổi theo thời gian - tra tại [openrouter.ai/models](https://openrouter.ai/models)
 hoặc [ai.google.dev](https://ai.google.dev/gemini-api/docs/models). Nếu gặp lỗi
 `model not found`, gần như chắc chắn là slug đã cũ.
+
+### Ollama tự host
+
+Provider `ollama` gọi thẳng API gốc `/api/chat` của Ollama (`clients/ollama.py`), không qua `/v1` chuẩn OpenAI:
+server tự host thường chỉ mở `/api/*`, và qua `/v1` không đặt được độ dài context theo từng request - Ollama mặc định
+chỉ vài nghìn token và **cắt prompt không báo lỗi**, trong khi một lượt của agent cần hàng chục nghìn. API gốc nhận
+`options.num_ctx` và `keep_alive` trong từng request nên agent tự đặt, không cần vào server.
+
+```dotenv
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=https://llm.example.org   # có hay không /api (hoặc /v1) ở cuối đều được
+LLM_MODEL=mimo-v2.6                       # đúng tên trên server (GET /api/tags)
+# OLLAMA_NUM_CTX=65536                    # độ dài context gửi kèm mỗi request
+AGENT_HISTORY_TOKEN_BUDGET=40000          # lịch sử Manager vừa num_ctx (mặc định 60000 là cho model context lớn)
+# OLLAMA_KEEP_ALIVE=30m                   # giữ model trong bộ nhớ sau lời gọi; số nguyên = giây, -1 = mãi
+# OLLAMA_API_KEY=                         # chỉ khi proxy trước Ollama đòi Authorization: Bearer
+```
+
+| Biến | Bắt buộc | Ghi chú |
+|---|---|---|
+| `OLLAMA_BASE_URL` | ✅ | Địa chỉ server Ollama. Backend chạy trong Docker thì `localhost` là chính container - dùng IP / domain của máy chạy Ollama |
+| `LLM_MODEL` | ✅ | Không có model mặc định |
+| `OLLAMA_NUM_CTX` | | Mặc định 65536; sai / không dương thì về mặc định. Không vượt `context_length` của model (`POST /api/show`). Server thiếu VRAM thì hạ xuống (vd 32768) và hạ `AGENT_HISTORY_TOKEN_BUDGET` theo (vd 16000) |
+| `AGENT_HISTORY_TOKEN_BUDGET` | | Nên đặt khoảng 60% `OLLAMA_NUM_CTX` (40000 với 65536): phần còn lại cho prompt hệ thống, schema tool, kết quả tool trong lượt và câu trả lời |
+| `OLLAMA_KEEP_ALIVE` | | Mặc định `30m` |
+| `OLLAMA_API_KEY` | | Tuỳ chọn; Ollama không kiểm key |
+
+**Prompt dài hơn context:** Ollama không báo lỗi mà âm thầm bỏ bớt tin nhắn cũ. Vì vậy trước khi gửi, client ước
+lượng prompt (messages + tools, ~3 ký tự / token); vượt `OLLAMA_NUM_CTX` trừ phần chừa cho câu trả lời (tối đa 8192,
+không quá 1/8) thì báo lỗi 400 `context_length_exceeded` như provider khác - agent rút gọn lịch sử rồi chạy lại, vẫn
+vượt thì báo người dùng mở cuộc trò chuyện mới. Ước lượng có thể hụt với tiếng Việt: khi Ollama báo đã dùng hết
+context, log server có cảnh báo `Ollama dùng hết context` - gặp thì tăng `OLLAMA_NUM_CTX` hoặc hạ
+`AGENT_HISTORY_TOKEN_BUDGET`.
+
+Model phải hỗ trợ tool calling (`POST /api/show` -> `capabilities` có `"tools"`). Ollama không có `tool_choice`:
+chỗ nào agent cần "không gọi tool" thì request không gửi `tools`. Phần `thinking` của model suy luận bị bỏ, không gửi
+lại ở lượt sau. Lỗi HTTP / mạng ra đúng các lớp lỗi của thư viện openai nên vẫn được thử lại như provider khác. Lời gọi
+Ollama không hiện thành generation trên Langfuse (chỉ còn các bước agent / tool).
+
+Server Ollama dùng chung với người khác: nếu hai bên gửi `num_ctx` khác nhau, Ollama nạp lại model mỗi lần đổi qua
+lại - mỗi lượt chậm thêm vài giây.
+
+## Lưu phiên và lịch sử chat
+
+Phiên chat được lưu vào MongoDB (cùng database của backend) để sống qua restart / deploy và để thanh bên
+`/agent` liệt kê, mở lại, đổi tên, xoá các cuộc trò chuyện cũ. Frontend KHÔNG còn giữ transcript trong
+`sessionStorage`: lịch sử luôn lấy từ server, id phiên đang mở nằm trên URL dạng `?s=<session_id>`.
+
+| Collection | Chứa gì |
+|---|---|
+| `tbl_AgentSession` | Mỗi phiên một document: chủ phiên (`owner`), tiêu đề, preview, thời điểm tạo / dùng cuối, số lượt, snapshot trí nhớ làm việc (messages, handoff, thẻ xác nhận, ...), hạn (`expires_at`). Ghi cuối mỗi lượt; phiên mới còn được ghi một lần trước lượt đầu (tiêu đề tạm từ câu hỏi) để có ngay trong danh sách và mở lại được giữa lượt |
+| `tbl_AgentEvent` | Nhật ký hiển thị, chỉ ghi thêm: sự kiện đúng dạng SSE (`seq`, `type`, ...) để frontend dựng lại cuộc trò chuyện. Khoá duy nhất (`session_id`, `seq`) |
+| `tbl_AgentWatch` | Job đang được theo dõi: mỗi bản ghi là một (owner, job_id) cùng phiên tạo ra nó và tham số theo dõi (kể cả lời hứa tự kích hoạt). Xoá khi job có kết quả cuối; bản ghi không ai nhận sau 7 ngày bị bỏ. Thay cho SQLite và `AGENT_STATE_DIR` trước đây |
+
+Mọi truy vấn lọc theo chủ phiên: phiên của người khác coi như không tồn tại.
+
+**Không bao giờ lưu:** access token đăng nhập; token gốc của thẻ xác nhận (chỉ lưu SHA-256); `sample_rows`
+(chỉ giữ danh sách `dataset_id`, Model Agent tự đọc lại schema khi cần); sự kiện `llm_call`; các tham số tool
+không phải ID (có thể chứa dữ liệu người dùng).
+
+**TTL:** `AGENT_SESSION_TTL_DAYS` (mặc định 30) tính từ lần dùng cuối - mỗi lượt và mỗi kết quả job gia hạn.
+Giá trị không phải số nguyên dương hoặc thiếu thì dùng 30. MongoDB tự xoá phiên và nhật ký hết hạn.
+
+**`AGENT_SESSION_STORE=memory`:** chỉ giữ trong RAM (CLI, test), không ghi MongoDB và không có watch bền. Các
+endpoint lịch sử khi đó trả 503 `history_unavailable`. Mặc định (không đặt) là MongoDB.
+
+**MongoDB chậm hoặc chết:** chat vẫn chạy bình thường, chỉ mất bản lưu bền. Lỗi ghi phiên được log
+`persist_error`, lỗi ghi nhật ký log `event_log_error` (sự kiện ở lại hàng đợi, ghi lại khi MongoDB sống lại).
+Lỗi kết nối đầu tiên mở một circuit breaker dùng chung cho lưu phiên và nhật ký: trong lúc mở, các lệnh bỏ qua
+ngay thay vì chờ `serverSelectionTimeoutMS` mỗi lần; hết thời gian chờ thì thử lại. API lịch sử trong lúc đó
+trả 503 `history_unavailable`.
+
+**Khôi phục sau restart:** khi chủ phiên quay lại (mở phiên bằng `POST /api/v1/agent/events`), phiên được nạp từ
+snapshot, không chạy lượt nào và không gọi LLM. Thẻ xác nhận còn hạn được cấp token mới; thẻ quá hạn chuyển
+`expired`. Lượt đang chạy dở lúc server tắt chỉ được báo là bị gián đoạn, KHÔNG chạy lại. Job còn theo dõi
+(`tbl_AgentWatch`) được nhận lại vào đúng phiên đã tạo ra nó.
 
 ## Chạy
 
@@ -400,6 +486,13 @@ docker compose -f src/backend/tests/sql_sources/docker-compose.yml down -v
 | `POST /api/v1/agent/cancel` | Nút Dừng: lượt đang chạy (hoặc đang xếp hàng) dừng trước lời gọi LLM kế tiếp, kết thúc bằng `turn_done` "Đã dừng theo yêu cầu" (`turn_cancelled`) |
 | `POST /api/v1/agent/reset` | Xoá lịch sử, giữ đăng nhập và job đang theo dõi; thẻ xác nhận đang chờ hết hiệu lực |
 | `POST /api/v1/agent/token` | Frontend gửi access token mới ngay khi NextAuth làm mới, kể cả giữa một lượt chat |
+| `GET /api/v1/agent/sessions` | Lịch sử: danh sách phiên của người dùng, mới dùng nhất trước. `limit` 1..100 (mặc định 30), `before` = `next_before` của trang trước; trả `{items, next_before}` (`next_before` null khi hết) |
+| `GET /api/v1/agent/sessions/{session_id}` | Siêu dữ liệu một phiên: `title`, `preview`, `created_at`, `updated_at`, `turn_count`, `active` |
+| `GET /api/v1/agent/sessions/{session_id}/events` | Nhật ký hiển thị để dựng lại cuộc trò chuyện. `after` (seq cuối đã có, mặc định 0), `limit` 1..1000 (mặc định 500); trả `{events, last_seq, has_more}` - lặp với `after=last_seq` tới khi `has_more` là false. Phiên đang trong RAM được ghi nốt nhật ký trước khi đọc (câu vừa gửi có ngay) |
+| `PATCH /api/v1/agent/sessions/{session_id}` | Đổi tên, body `{"title": ...}` dài 1..120 ký tự sau khi bỏ khoảng trắng hai đầu; từ đó không tự đặt lại tên |
+| `DELETE /api/v1/agent/sessions/{session_id}` | Xoá phiên và nhật ký; 409 `session_busy` nếu đang có lượt chạy. Job đang chạy không bị huỷ, dataset / job / model không bị xoá |
+
+Các endpoint lịch sử xác thực bằng header `Authorization: Bearer <access_token>`, chỉ đọc thì không nạp phiên vào RAM. Mọi endpoint nhận `session_id` (kể cả `/chat`, `/chat/stream`, `/upload`) đều chỉ tạo phiên mới khi bỏ trống `session_id`; truyền `session_id` không tồn tại hoặc của người khác đều trả 404 `session_not_found` (không lộ phiên có tồn tại, cần deploy backend + frontend cùng nhau). Không lưu phiên (`AGENT_SESSION_STORE=memory`) hoặc MongoDB không phản hồi thì các endpoint lịch sử trả 503 `history_unavailable`.
 
 SSE dùng POST thay vì `EventSource` để token nằm trong body, không lên URL.
 `/api/v1/agent/events` đóng định kỳ có chủ đích: token người dùng chỉ sống 15 phút
@@ -495,6 +588,9 @@ storage và tài khoản thật.
 | `400 ... missing a thought_signature in functionCall parts` | Gemini gắn `thought_signature` vào từng tool call và bắt buộc nhận lại ở lượt sau. `_assistant_message()` đã copy `model_extra` để giữ field này - đừng rebuild tool call mà bỏ nó đi. |
 | `503 UNAVAILABLE / high demand` | Model quá tải, lỗi tạm thời. Client đã đặt `max_retries=5`; nếu vẫn lỗi thì đợi hoặc đổi model. |
 | Model trả về `content=None` | Model có thinking (như `gemini-3.8-flash`) tiêu hết `max_tokens` vào suy luận nội bộ. Đừng đặt `max_tokens` thấp - code hiện không set nên dùng mặc định của provider. |
+| Ollama trả lời lạc đề, quên tool, quên câu hỏi đầu; log có `Ollama dùng hết context` | Context bị cắt: `OLLAMA_NUM_CTX` nhỏ hơn prompt của agent. Tăng `OLLAMA_NUM_CTX` (không quá `context_length` của model) hoặc hạ `AGENT_HISTORY_TOKEN_BUDGET`. |
+| Ollama: `OllamaResponseError ... thiếu 'message'` | `OLLAMA_BASE_URL` trỏ vào trang khác (vd trang đăng nhập của proxy), không phải server Ollama. |
+| Ollama: `404 model '...' not found` | `LLM_MODEL` không khớp tên trên server - xem `GET <OLLAMA_BASE_URL>/api/tags`. |
 | Azure: `DeploymentNotFound` | `LLM_MODEL`/`AZURE_OPENAI_DEPLOYMENT` phải là **tên deployment**, không phải tên model (`gpt-4o`). Xem đúng tên trong Azure portal. |
 | Azure: lỗi liên quan `api-version` hoặc model không được hỗ trợ | Model mới cần `api-version` mới hơn mặc định `2024-10-21`. Đặt `AZURE_OPENAI_API_VERSION`. |
 

@@ -24,11 +24,15 @@ _MAX_EVENTS = 500
 
 
 class EventBus:
-    def __init__(self, maxlen: int = _MAX_EVENTS) -> None:
+    def __init__(self, maxlen: int = _MAX_EVENTS, start_seq: int = 0) -> None:
+        """
+        start_seq: seq của sự kiện cuối đã có của phiên - sự kiện đầu tiên mang start_seq + 1. Nạp lại phiên cũ thì
+        seq tiếp tục sau mọi seq đã lưu (frontend bỏ sự kiện có seq <= seq đã nhận; nhật ký bỏ seq trùng).
+        """
         self._events: deque[dict] = deque(maxlen=maxlen)
-        self._seq = 0
+        self._seq = start_seq
         self._cond = threading.Condition()
-        # Hàm nhận sự kiện đồng bộ, dùng cho CLI (in tiến độ ra terminal).
+        # Hàm nhận sự kiện đồng bộ: CLI in tiến độ ra terminal, nhật ký phiên (event_log) đưa vào hàng đợi ghi.
         self._listeners: list = []
 
     @property
@@ -42,6 +46,9 @@ class EventBus:
     def unsubscribe(self, listener) -> None:
         if listener in self._listeners:
             self._listeners.remove(listener)
+
+    def listeners(self) -> list:
+        return list(self._listeners)
 
     def emit(self, type: str, **data) -> dict:
         with self._cond:

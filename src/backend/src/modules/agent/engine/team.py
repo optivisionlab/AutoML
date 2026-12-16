@@ -36,6 +36,7 @@ from src.modules.agent.engine import ids, prompts, skills as skills_module, tool
 from src.modules.agent.clients import tracing
 from src.modules.agent.engine import rows as rows_module
 from src.modules.agent.engine.agent_openai import (
+    GUARD_KEY,
     SUBAGENT_MAX_STEPS,
     TurnBudgetExceeded,
     TurnCancelled,
@@ -1376,10 +1377,13 @@ class AgentTeam:
             submitted = {"list_feature": list_feature, "metric_sort": metric_sort, "problem_type": problem_type,
                          "max_time": max_time, "search_algorithm": search_algorithm}
             # Chốt target trước: chưa chọn cột mục tiêu là lỗi người dùng cần nghe đầu tiên.
-            prepared = (
+            guard = (
                 self._unconfirmed_target(api, dataset_id, target)
                 or self._user_fixed_refusal(api, dataset_id, submitted)
-            ) or tools.prepare_training_config(
+            )
+            if guard:
+                guard[GUARD_KEY] = True
+            prepared = guard or tools.prepare_training_config(
                 api,
                 dataset_id=dataset_id,
                 target=target,
@@ -1395,12 +1399,15 @@ class AgentTeam:
                 warning=None if prepared.get("ok") else "Config bị chặn",
             )
         if not prepared.get("ok"):
-            self._emit(
-                "config_checked",
-                agent=MODEL_AGENT,
-                ok=False,
-                errors=prepared.get("errors") or [prepared.get("error")],
-            )
+            # Lời từ chối của lớp chặn là chỉ dẫn cho LLM (dừng, hỏi người dùng), không phải lỗi config: không hiện
+            # thành thẻ cấu hình lỗi - người dùng sẽ thấy nguyên prompt nội bộ. Manager hỏi lại trong câu trả lời.
+            if not guard:
+                self._emit(
+                    "config_checked",
+                    agent=MODEL_AGENT,
+                    ok=False,
+                    errors=prepared.get("errors") or [prepared.get("error")],
+                )
             return prepared
 
         # R có thể giữ ràng buộc theo metric của loại bài toán khác (R chưa rõ loại lúc

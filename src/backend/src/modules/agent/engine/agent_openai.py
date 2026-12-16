@@ -720,6 +720,11 @@ def _normalize_arguments(name: str, parameters: dict | None, arguments: dict) ->
     return fixed, None
 
 
+# Kết quả tool có khoá này là lời từ chối của lớp chặn trong code: `error` là chỉ dẫn viết cho LLM. LLM vẫn nhận đủ,
+# nhưng sự kiện tool_call (frontend, nhật ký phiên) không mang câu đó - người dùng không thấy prompt nội bộ.
+GUARD_KEY = "guard"
+
+
 def _call_tool(api: HAutoMLClient, dispatch: dict, name: str, arguments: dict, parameters: dict | None = None) -> dict:
     """Gọi tool và bọc mọi lỗi thành dict, để một tool hỏng không làm chết vòng lặp."""
     handler = dispatch.get(name)
@@ -1012,7 +1017,7 @@ def run_tool_loop(
                 name=call.function.name,
                 arguments=_redact(arguments),
                 ok=bool(result.get("ok")),
-                error=result.get("error"),
+                error=None if result.get(GUARD_KEY) else result.get("error"),
             )
 
             messages.append({

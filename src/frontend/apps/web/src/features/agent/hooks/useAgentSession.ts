@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AgentHttpError,
   defaultDatasetName,
   fetchHealth,
+  getSessionEvents,
   postJson,
   readSSE,
   uploadWithProgress,
@@ -21,12 +22,19 @@ import {
   type TurnTrace,
 } from "../lib/eventAdapter";
 import { OrphanTurns, isTurnEnd, turnEnd } from "../lib/orphanTurns";
-import { applyActionEvent, reconcileActions, type PendingActionView } from "../lib/actions";
-import { isStaleAction, loadChat, prepareRestored, restoredNotice, saveChat } from "../lib/chatStorage";
+import { applyActionEvent, hideResolvedActions, reconcileActions, type PendingActionView } from "../lib/actions";
+import { isStaleAction } from "../lib/chatStorage";
+import {
+  attemptHistory,
+  historyRetryDelay,
+  prepareHistory,
+  sessionFromSearch,
+  sessionSwitch,
+  type PreparedHistory,
+  type SessionUrlMode,
+} from "../lib/sessionHistory";
+import { isSessionNotFound } from "../lib/sessionsApi";
 import type { AgentEvent, ChatReply, HealthInfo, UploadedDataset } from "../lib/events";
-
-// useLayoutEffect chỉ chạy được ở trình duyệt; khi render phía server thì dùng useEffect (tránh cảnh báo SSR).
-const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 // Cùng danh sách PROBLEM_TYPES của agent (src/backend/src/modules/agent/engine/tools.py).
 export const PROBLEM_TYPES = ["classification", "regression", "time_series"] as const;
@@ -41,15 +49,38 @@ export interface PendingUpload {
 }
 
 /** Kết quả bấm Xác nhận / Từ chối trên thẻ hành động - mã để dịch (Agent.action.errors.*). */
-export type ActionOutcome = "ok" | "busy" | "auth" | "gone" | "network" | "server";
+export type ActionOutcome = "ok" | "busy" | "auth" | "gone" | "network" | "server" | "staleToken";
 
-/** Lỗi hiển thị cho người dùng: mã để dịch (Agent.errors.*) + chi tiết từ server nếu có. */
+/**
+ * Lỗi hiển thị cho người dùng: mã để dịch (Agent.errors.*) + chi tiết từ server nếu có.
+ * historyUnreadable: tải được lịch sử của phiên nhưng không dựng lại được (sự kiện hỏng) - chỉ hook tạo.
+ * historyUnavailable: thử nạp lịch sử nhiều lần vẫn lỗi tạm thời (kho lịch sử 503, mạng) - chỉ hook tạo.
+ */
 export interface AgentError {
-  code: "busy" | "auth" | "server" | "disconnected" | "network" | "noReply" | "maybeReceived";
+  code:
+    | "busy"
+    | "auth"
+    | "server"
+    | "disconnected"
+    | "network"
+    | "noReply"
+    | "maybeReceived"
+    | "historyUnreadable"
+    | "historyUnavailable";
   detail?: string;
 }
 
-// Được lưu vào sessionStorage (lib/chatStorage.ts): đổi cấu trúc thì tăng VERSION và sửa isValidChatItem ở đó.
+/**
+ * Thông báo về phiên (Agent.notice.*):
+ * - sessionLost: server cấp phiên khác giữa chừng - agent không nhớ phần phía trên;
+ * - sessionMissing: phiên không còn (bị xoá, hết hạn, không phải của mình) - tin sau mở phiên mới;
+ * - sessionReset: từ đây agent bắt đầu lại (/agent/reset), không nhớ phần phía trên;
+ * - sessionRestoredPartial: agent chỉ khôi phục được một phần bộ nhớ của phiên.
+ */
+export type NoticeCode = "sessionLost" | "sessionMissing" | "sessionReset" | "sessionRestoredPartial";
+
+// lib/timeline.ts (ChatItemLike) dựng đúng cấu trúc này từ lịch sử phiên: đổi một bên thì đổi cả bên kia (trừ các mã
+// lỗi chỉ hook tạo, xem AgentError).
 export type ChatItem =
   | { id: number; kind: "user"; at: number; text: string }
   | { id: number; kind: "agent"; at: number; text: string; trace: TurnTrace; agents: string[] }
@@ -57,10 +88,7 @@ export type ChatItem =
   | { id: number; kind: "error"; at: number; error: AgentError; retryText?: string; trace?: TurnTrace }
   /** Job vừa kết thúc - hiện thẻ kết quả ở cuối hội thoại. */
   | { id: number; kind: "job"; at: number; jobId: string }
-  /** Trang vừa tải lại và nối lại được phiên cũ trên agent server. */
-  | { id: number; kind: "restored"; at: number; jobIds: string[] }
-  /** Agent server đã mất phiên cũ (khởi động lại / quá hạn): agent không còn nhớ phần hội thoại phía trên. */
-  | { id: number; kind: "notice"; at: number; code: "sessionLost" };
+  | { id: number; kind: "notice"; at: number; code: NoticeCode };
 
 // Omit không phân phối qua union - cần bản này để push() nhận đúng từng loại item.
 type NewChatItem = ChatItem extends infer T ? (T extends ChatItem ? Omit<T, "id" | "at"> : never) : never;
@@ -87,13 +115,24 @@ export interface Announcement {
   n: number;
 }
 
+/**
+ * Lượt dở dang ở cuối lịch sử vừa nạp (lib/sessionHistory.ts). `hello` của /agent/events quyết định:
+ * running = true: lượt vẫn chạy trên server - item noReply đã bỏ (itemId null), chờ kết quả;
+ * running = false: không chạy - giữ item noReply, kết thúc tới muộn (lịch sử chưa kịp ghi) vẫn thay được nó;
+ * running = null: chưa có hello.
+ */
+interface OpenTurnState {
+  turnId: string;
+  itemId: number | null;
+  trace: TurnTrace;
+  running: boolean | null;
+}
+
 const HEALTH_INTERVAL_MS = 60_000;
 const END_EVENTS = new Set(["job_done", "job_failed", "job_watch_timeout"]);
-// Sự kiện cũ nằm sẵn trong bộ đệm server và tới gần như ngay - đợi chừng này là đủ.
-const RESTORE_REPLAY_MS = 4_000;
-// Chờ phản hồi ĐẦU TIÊN của /agent/events khi khôi phục: server còn kiểm token qua
-// backend (/me) trước khi trả lời, nên không gộp vào 4 giây đọc sự kiện ở trên.
-const RESTORE_CONNECT_MS = 15_000;
+// Mở phiên: chờ `hello` của kênh sự kiện tối đa ngần này (server còn kiểm token, nạp phiên vào RAM), rồi hiện lịch
+// sử đã tải và mở khoá ô soạn tin - kênh vẫn tiếp tục ở nền.
+const HELLO_WAIT_MS = 10_000;
 /** Mã lượt chat (server gắn lại vào turn_done / turn_failed). randomUUID chỉ có ở trang https/localhost. */
 function newTurnId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -102,43 +141,54 @@ function newTurnId(): string {
 // /agent/token thất bại (mạng chập chờn, agent khởi động lại) thì thử lại vài lần.
 const TOKEN_RETRY_DELAYS_MS = [3_000, 10_000, 30_000];
 
-/**
- * Chỉ lưu session_id (không bao giờ lưu token), trong sessionStorage của tab:
- * tải lại trang vẫn nối lại được phiên, đóng tab là hết. Mọi truy cập đều có
- * thể ném lỗi (chế độ riêng tư, chặn storage) nên luôn bọc try/catch.
- */
-function storageKey(userKey: string) {
-  return `hautoml:agent-session:${userKey}`;
-}
-function readStoredSession(userKey: string): string | null {
-  try {
-    return window.sessionStorage.getItem(storageKey(userKey));
-  } catch {
-    return null;
-  }
-}
-function writeStoredSession(userKey: string, sessionId: string | null) {
-  try {
-    if (sessionId) window.sessionStorage.setItem(storageKey(userKey), sessionId);
-    else window.sessionStorage.removeItem(storageKey(userKey));
-  } catch {
-    // Không lưu được thì chỉ mất khả năng khôi phục sau khi tải lại.
-  }
+/** Chờ `ms`, hoặc tới khi `signal` bị huỷ. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+  });
 }
 
 /**
  * Toàn bộ trạng thái một phiên chat với agent. Giao diện chỉ đọc state và gọi
  * action - không tự gọi API agent hay đọc SSE.
  *
- * Tin nhắn hiển thị được lưu trong sessionStorage của tab (lib/chatStorage.ts): tải lại
- * trang thì hiện lại chat và nối lại phiên (agent vẫn nhớ ngữ cảnh, job vẫn được theo dõi).
- * Đóng tab là hết - agent server không có API lấy lịch sử.
+ * Phiên đang mở nằm trên URL (`?s=<session_id>`, AgentWorkspace đọc / ghi): `sessionIdFromUrl` đổi thì nạp lịch sử
+ * của phiên đó từ server (GET /agent/sessions/{id}/events -> lib/sessionHistory.ts) rồi mở kênh sự kiện để chat tiếp
+ * - F5, tab mới, máy khác đều thấy cùng cuộc trò chuyện, agent vẫn nhớ ngữ cảnh. Hook báo phiên server vừa cấp (tin
+ * nhắn đầu) hoặc phiên không còn (null) qua `onSessionChange` với mode `"replace"`; thao tác điều hướng tường minh
+ * (chọn phiên ở thanh bên, bấm "Cuộc trò chuyện mới") dùng `"push"` để nút Back quay về cuộc trước. Cả hai đều đồng
+ * bộ trên window.location (xem sessionSwitch). Không lưu gì trong sessionStorage.
+ *
+ * Giao diện đổi cuộc trò chuyện CHỈ qua `openSession(id)` (thanh bên: mở phiên id; null: về màn hình chào, vd vừa xoá
+ * phiên đang mở) và `reset()` (nút "Cuộc trò chuyện mới") - không tự ghi ?s=.
  */
-export function useAgentSession(token: string, userKey: string) {
+export function useAgentSession(
+  token: string,
+  sessionIdFromUrl: string | null,
+  onSessionChange: (sessionId: string | null, mode?: SessionUrlMode) => void,
+) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [restoring, setRestoring] = useState(false);
+  // Đang nạp lịch sử của phiên trên URL (tới khi kênh sự kiện chào `hello`): khung chat hiện trạng thái tải, ô soạn
+  // tin bị khoá. Bắt đầu true khi trang mở với ?s=: không nháy màn hình chào trước lần vẽ đầu.
+  const [historyLoading, setHistoryLoading] = useState(() => !!sessionIdFromUrl);
+  // Nạp lịch sử vừa lỗi tạm thời và đang thử lại.
+  const [historyRetrying, setHistoryRetrying] = useState(false);
+  // Tăng khi server cấp phiên mới và khi một lượt kết thúc: thanh bên làm mới danh sách phiên.
+  const [historyRevision, setHistoryRevision] = useState(0);
+  // Phiên đang mở chỉ khôi phục được một phần bộ nhớ agent và chưa có lượt nào sau đó: dòng báo trên đầu khung chat.
+  const [restoredPartial, setRestoredPartial] = useState(false);
   const [liveTrace, setLiveTrace] = useState<TurnTrace | null>(null);
   const [jobs, setJobs] = useState<Record<string, JobView>>({});
   // Thẻ xác nhận hành động thật (huấn luyện, bật / tắt model, bật tự kích hoạt).
@@ -151,15 +201,13 @@ export function useAgentSession(token: string, userKey: string) {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [activeDataset, setActiveDataset] = useState<ActiveDataset | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
-  // Vừa khôi phục phiên sau khi tải lại trang: mở kênh nền một lần kể cả khi chưa
-  // biết job nào đang chạy - sự kiện `reconnect` cuối kênh mang danh sách watching
-  // thật (job cũ có thể đã trôi khỏi bộ đệm 500 sự kiện nên không phát lại được).
+  // Vừa mở phiên từ lịch sử: mở kênh nền một lần kể cả khi chưa biết job nào đang chạy - `hello` mang thẻ đang
+  // chờ, job đang theo dõi và lượt đang chạy; `reconnect` cuối kênh mang danh sách watching thật.
   const [probeEvents, setProbeEvents] = useState(false);
-  // Đang chờ /agent/reset (xem reset): tính vào busy.
-  const [resetting, setResetting] = useState(false);
+  // Tăng khi cần mở lại /agent/events ngay lập tức (vd 403 bad_token cần lấy `hello` mang token thẻ mới).
+  const [eventsNonce, setEventsNonce] = useState(0);
   // Đã bấm Dừng, chờ lượt kết thúc.
   const [stopping, setStopping] = useState(false);
-  const resettingRef = useRef(false);
 
   const nextId = useRef(1);
   // Trang đã rời đi: không cập nhật state nữa, và huỷ luồng lượt chat đang đọc.
@@ -169,6 +217,8 @@ export function useAgentSession(token: string, userKey: string) {
   // còn hạn, để watcher theo dõi job hàng giờ không bị 401.
   const tokenRef = useRef(token);
   tokenRef.current = token;
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
   // Hai luồng SSE (lượt chat và kênh nền) cùng đọc một EventBus nên một sự kiện
   // có thể tới hai lần - xử lý mỗi seq đúng một lần.
   const seq = useRef(createSeqTracker());
@@ -178,39 +228,34 @@ export function useAgentSession(token: string, userKey: string) {
   const turnStartSeq = useRef<number | null>(null);
   const traceRef = useRef<TurnTrace>(emptyTrace());
   const finishedJobs = useRef(new Set<string>());
-  // Đang phát lại sự kiện cũ sau khi tải lại trang: job xong hiện trong thẻ khôi
-  // phục, không chèn từng thẻ kết quả riêng.
-  const replaying = useRef(false);
-  // Khôi phục phiên sau tải lại trang KHÔNG tới được server (mạng, quá giờ chờ, 5xx):
-  // lượt chat đầu tiên sẽ nhận cả bộ đệm sự kiện cũ (after = 0). `unreplayed` chờ luồng
-  // đó báo start_seq; `replayUntil` = mốc đó: sự kiện có seq <= mốc là CŨ, dù tới qua luồng
-  // nào (luồng lượt chat có thể đứt giữa phần phát lại, phần còn lại tới qua kênh nền) -
-  // chỉ cập nhật job, không chèn thẻ kết quả / thông báo lại.
-  const unreplayed = useRef(false);
-  const replayUntil = useRef<number | null>(null);
   // Lượt có luồng đứt giữa chừng: turn_id -> số lần kênh nền đã mở lại trong lúc chờ. Lượt
   // vẫn chạy xong trên server và kết thúc bằng turn_done / turn_failed mang ĐÚNG turn_id đó.
   const orphans = useRef(new OrphanTurns());
-  // seq cuối trang đã xử lý trước khi reload (lib/chatStorage.ts). Sự kiện thẻ xác nhận cũ hơn mốc này - kể cả
-  // của cuộc trò chuyện trước "Cuộc trò chuyện mới" - không dựng lại thẻ khi server phát lại bộ đệm.
-  // null = không có bản lưu; đổi phiên thì bỏ (seq của phiên mới đánh lại từ 1).
+  // seq cuối của lịch sử vừa nạp. Sự kiện thẻ xác nhận cũ hơn mốc này không dựng lại thẻ: thẻ chỉ lấy từ
+  // hello.pending_actions (kèm token mới). null = chưa nạp lịch sử (phiên mới tạo ở trang này).
   const restoredSeq = useRef<number | null>(null);
   // Lượt đang chạy, và kết thúc của nó nếu turn_done / turn_failed đã tới trước khi luồng đứt.
   const currentTurnId = useRef<string | null>(null);
   const activeTurnEnd = useRef<{ reply?: string; error?: string } | null>(null);
   // turn_start của lượt hiện tại đã tới (qua kênh nào cũng được): server chắc chắn đã nhận lượt.
   const currentTurnStarted = useRef(false);
-  // Tăng mỗi lần "Cuộc trò chuyện mới": luồng SSE của phiên cũ có thể còn đẩy
-  // sự kiện trong khoảng trước khi effect kịp đóng nó - sự kiện đó không được
-  // lọt vào phiên mới (sẽ làm seq.last nhảy vọt và bỏ sót sự kiện của phiên mới).
+  // Tăng khi bỏ phiên đang nghe (đổi phiên, phiên không còn, server cấp phiên khác): luồng SSE của phiên cũ có thể
+  // còn đẩy sự kiện trước khi effect kịp đóng nó - sự kiện đó không được lọt vào phiên mới.
   const generation = useRef(0);
+  // Tăng mỗi lần đổi cuộc trò chuyện trên màn hình (mở phiên khác, "Cuộc trò chuyện mới", phiên không còn): phản hồi
+  // tới muộn của lượt chat / tải lên / thẻ / lần nạp lịch sử của cuộc trước không được chạm vào cuộc hiện tại.
+  const epoch = useRef(0);
   // session_id đang dùng, đọc được ngay trong callback SSE (state sessionId thì chưa kịp đổi).
   const sessionRef = useRef<string | null>(null);
+  // Phiên đang được nạp lịch sử (null = không nạp), và lần nạp đó (dropSession / rời trang huỷ nó).
+  const loadingFor = useRef<string | null>(null);
+  const loadController = useRef<AbortController | null>(null);
+  const openTurn = useRef<OpenTurnState | null>(null);
 
   const uploading = uploadProgress !== null;
   // Đang chờ server thực thi một thẻ xác nhận: server giữ phiên (409 nếu gửi tin lúc này).
   const confirming = Object.values(pendingActions).some((action) => action.status === "submitting");
-  const busy = sending || uploading || restoring || resetting || confirming;
+  const busy = sending || uploading || confirming || historyLoading;
 
   const push = useCallback((item: NewChatItem): number => {
     const id = nextId.current++;
@@ -222,6 +267,15 @@ export function useAgentSession(token: string, userKey: string) {
   const updateItem = useCallback((id: number | undefined, patch: (item: ChatItem) => ChatItem) => {
     if (id === undefined) return;
     setItems((prev) => prev.map((item) => (item.id === id ? patch(item) : item)));
+  }, []);
+
+  /** Thay hẳn một item, giữ vị trí (vd kết quả của lượt dở dang thay item "không hoàn tất" của nó). */
+  const replaceItem = useCallback((id: number, item: NewChatItem) => {
+    setItems((prev) => prev.map((existing) => (existing.id === id ? ({ ...item, at: Date.now(), id } as ChatItem) : existing)));
+  }, []);
+
+  const removeItem = useCallback((id: number) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   /** Chèn ngay sau một item (vd kết quả của lượt bị đứt, ngay dưới thông báo đứt của chính nó). */
@@ -236,6 +290,20 @@ export function useAgentSession(token: string, userKey: string) {
 
   const announce = useCallback((code: Announcement["code"], values?: Record<string, string>) => {
     setAnnouncement((prev) => ({ code, values, n: (prev?.n ?? 0) + 1 }));
+  }, []);
+
+  const bumpRevision = useCallback(() => setHistoryRevision((n) => n + 1), []);
+
+  /** Báo phiên đang hiện lên URL (AgentWorkspace ghi ?s=, đồng bộ: push cho điều hướng, replace cho đồng bộ server). */
+  const reportSession = useCallback((id: string | null, mode: SessionUrlMode = "replace") => {
+    onSessionChangeRef.current(id, mode);
+  }, []);
+
+  /** Server vừa crash rồi nạp lại phiên ở seq thấp hơn seq tab này từng thấy: quên các seq phía trên để không bỏ sự kiện mới. */
+  const rewindSeq = useCallback((serverSeq: unknown) => {
+    if (seq.current.rewind(serverSeq) && restoredSeq.current !== null && restoredSeq.current > seq.current.last) {
+      restoredSeq.current = seq.current.last;
+    }
   }, []);
 
   /**
@@ -280,6 +348,44 @@ export function useAgentSession(token: string, userKey: string) {
     [updateItem],
   );
 
+  /**
+   * `hello` đầu tiên sau khi mở phiên: lượt dở dang cuối lịch sử còn chạy (hello.turn_id trùng) thì bỏ item
+   * "không hoàn tất" của nó, hiện tiến độ và chờ kết quả như lượt bị đứt luồng; không thì giữ item đó.
+   */
+  const settleOpenTurn = useCallback(
+    (runningTurnId: unknown) => {
+      const open = openTurn.current;
+      if (!open || open.running !== null) return;
+      if (runningTurnId !== open.turnId) {
+        open.running = false;
+        return;
+      }
+      if (open.itemId !== null) removeItem(open.itemId);
+      open.itemId = null;
+      open.running = true;
+      orphans.current.add(open.turnId, undefined, true);
+      if (!turnActive.current) setLiveTrace(open.trace);
+    },
+    [removeItem],
+  );
+
+  /** Kết thúc của lượt dở dang trong lịch sử: hiện đúng chỗ item noReply của nó (hoặc cuối, nếu nó đang chạy). */
+  const finishOpenTurn = useCallback(
+    (open: OpenTurnState, event: AgentEvent) => {
+      const end = turnEnd(event);
+      const item: NewChatItem =
+        end.reply !== undefined
+          ? { kind: "agent", text: end.reply, trace: open.trace, agents: Array.isArray(event.agents) ? event.agents.map(String) : [] }
+          : { kind: "error", trace: open.trace, error: { code: "server", detail: end.error || undefined } };
+      if (open.itemId !== null) replaceItem(open.itemId, item);
+      else push(item);
+      if (open.running && !turnActive.current) setLiveTrace(null);
+      if (end.reply !== undefined) announce("reply");
+      bumpRevision();
+    },
+    [announce, bumpRevision, push, replaceItem],
+  );
+
   /** Hiện kết quả của một lượt: câu trả lời, hoặc lỗi nếu lượt hỏng trên server. */
   const showTurnEnd = useCallback(
     (end: { reply?: string; error?: string }, trace?: TurnTrace, afterId?: number) => {
@@ -301,48 +407,108 @@ export function useAgentSession(token: string, userKey: string) {
   const expireOrphans = useCallback((): number => {
     const { notify, removed } = orphans.current.expire();
     for (const itemId of notify) insertAfter(itemId, { kind: "error", error: { code: "noReply" } });
+    const open = openTurn.current;
+    if (open?.running && !orphans.current.has(open.turnId)) {
+      // Lượt dở dang của lịch sử chờ quá lâu: thôi hiện tiến độ của nó.
+      openTurn.current = null;
+      if (!turnActive.current) setLiveTrace(null);
+    }
     return removed;
   }, [insertAfter]);
 
-  /** Quên phiên hiện tại ở phía trình duyệt: tin nhắn sau sẽ tạo phiên mới. */
-  const forgetSession = useCallback(() => {
+  /**
+   * Thôi dùng phiên hiện tại ở phía trình duyệt, GIỮ các tin trên màn hình: luồng sự kiện, lượt chat đang đọc, tải
+   * lên và lần nạp lịch sử của nó không còn chạm vào state (generation / epoch). Lượt đang chạy vẫn chạy nốt trên
+   * server và vào lịch sử của phiên đó.
+   */
+  const dropSession = useCallback(() => {
+    epoch.current += 1;
     generation.current += 1;
-    writeStoredSession(userKey, null);
+    sendController.current?.abort();
+    sendController.current = null;
+    turnActive.current = false;
+    turnStartSeq.current = null;
+    currentTurnId.current = null;
+    activeTurnEnd.current = null;
+    currentTurnStarted.current = false;
+    traceRef.current = emptyTrace();
     sessionRef.current = null;
-    setSessionId(null);
-    setWatching([]);
-    setProbeEvents(false);
+    // Lần nạp lịch sử đang chạy (kể cả đang chờ thử lại) dừng hẳn; cờ đang tải thuộc về lần nạp mới (nếu có).
+    loadController.current?.abort();
+    loadController.current = null;
+    loadingFor.current = null;
+    openTurn.current = null;
     seq.current.reset();
     restoredSeq.current = null;
-    unreplayed.current = false;
-    replayUntil.current = null;
     orphans.current.clear();
-  }, [userKey]);
+    setSessionId(null);
+    setSending(false);
+    setStopping(false);
+    setLiveTrace(null);
+    setUploadProgress(null);
+    setWatching([]);
+    setProbeEvents(false);
+    setHistoryLoading(false);
+    setHistoryRetrying(false);
+    setRestoredPartial(false);
+  }, []);
+
+  /** Màn hình trống cho cuộc trò chuyện khác (mở phiên khác / "Cuộc trò chuyện mới"). */
+  const clearConversation = useCallback(() => {
+    dropSession();
+    nextId.current = 1;
+    finishedJobs.current.clear();
+    setItems([]);
+    setJobs({});
+    setPendingActions({});
+    setActiveDataset(null);
+  }, [dropSession]);
 
   /**
-   * Nhận session_id server trả về. Khác phiên đang dùng nghĩa là server đã cấp
-   * phiên mới (phiên cũ quá hạn, bị dọn, hoặc agent khởi động lại): seq của phiên
-   * mới bắt đầu lại từ 1, nên phải quên seq cũ - không thì mọi sự kiện mới bị coi
-   * là trùng. Job của phiên cũ cũng không còn ai theo dõi trên server.
+   * Server trả 404 `session_not_found` (ở bất kỳ endpoint nào): phiên đã bị xoá, hết hạn, hoặc không phải của người
+   * này. Báo MỘT lần (lần gọi sau mang epoch cũ), giữ tin trên màn hình, bỏ `?s=` - tin nhắn sau tạo phiên mới.
+   * `at`: epoch lúc gửi request đó.
+   */
+  const markSessionMissing = useCallback(
+    (at: number) => {
+      if (at !== epoch.current) return;
+      // Lượt đang chờ kết quả thuộc phiên đã mất: sẽ không bao giờ có kết quả.
+      dropOrphans(true);
+      dropSession();
+      setJobs((prev) => markJobsLost(prev));
+      setPendingActions({});
+      push({ kind: "notice", code: "sessionMissing" });
+      reportSession(null);
+    },
+    [dropOrphans, dropSession, push, reportSession],
+  );
+
+  /**
+   * Nhận session_id server trả về. Phiên mới (tin nhắn / tải lên đầu tiên): báo lên URL. Khác phiên đang dùng nghĩa
+   * là server đã cấp phiên khác (backend có lịch sử trả 404 thay vì làm vậy - giữ để phòng): seq của phiên mới bắt
+   * đầu lại từ 1, nên phải quên seq cũ - không thì mọi sự kiện mới bị coi là trùng.
    */
   const adoptSession = useCallback(
-    (id: string) => {
-      if (!id) return;
-      if (sessionRef.current && id !== sessionRef.current) {
+    (id: unknown) => {
+      if (typeof id !== "string" || !id || id === sessionRef.current) return;
+      if (sessionRef.current) {
         generation.current += 1;
         seq.current.reset();
         restoredSeq.current = null;
-        replayUntil.current = null;
+        openTurn.current = null;
         setWatching([]);
         setProbeEvents(false);
+        setRestoredPartial(false);
         markSessionLost();
         // Phiên cũ đã mất: lượt đang chờ kết quả sẽ không bao giờ có kết quả nữa.
         dropOrphans(true);
       }
       sessionRef.current = id;
       setSessionId(id);
+      bumpRevision();
+      reportSession(id);
     },
-    [markSessionLost, dropOrphans],
+    [bumpRevision, markSessionLost, dropOrphans, reportSession],
   );
 
   /**
@@ -366,192 +532,205 @@ export function useAgentSession(token: string, userKey: string) {
           setLiveTrace(next);
         }
       }
-      // Sự kiện cũ phát lại không được chèn thẻ kết quả / thông báo lần nữa.
-      const until = replayUntil.current;
-      const quiet = replaying.current || (until !== null && typeof event.seq === "number" && event.seq <= until);
-      if (until !== null && seq.current.last >= until) replayUntil.current = null;
+
+      // Lượt dở dang cuối lịch sử vừa nạp: sự kiện tới sau nối tiếp trace của nó; kết thúc thì hiện đúng chỗ.
+      const open = openTurn.current;
+      let endedOpenTurn = false;
+      if (open) {
+        if (isTurnEnd(event) && event.turn_id === open.turnId) {
+          endedOpenTurn = true;
+          openTurn.current = null;
+          // Lượt đang chạy được đăng ký chờ như lượt bị đứt luồng: bỏ đăng ký, không hiện kết quả lần hai.
+          orphans.current.onEvent(event);
+          finishOpenTurn(open, event);
+        } else if (event.type === "turn_start") {
+          if (event.turn_id !== open.turnId) openTurn.current = null;
+        } else {
+          let next = applyTurnEvent(open.trace, event);
+          // Như rebuildTimeline: lượt bị Dừng / vượt trần token đánh dấu trên trace.
+          if (event.type === "turn_cancelled") next = { ...next, error: "cancelled" };
+          else if (event.type === "turn_budget_exceeded") next = { ...next, error: next.error || "budget" };
+          if (next !== open.trace) {
+            open.trace = next;
+            if (open.running && !turnActive.current) setLiveTrace(next);
+          }
+        }
+      }
 
       // Kết thúc lượt: ghép theo turn_id - không thể nhầm lượt, kể cả khi phiên đổi
       // (seq bắt đầu lại) hay có nhiều lượt bị đứt (xem lib/orphanTurns.ts).
-      const resolved = orphans.current.onEvent(event);
+      const resolved = endedOpenTurn ? null : orphans.current.onEvent(event);
       if (resolved) {
         // Server đã nhận lượt này: item lỗi của nó không được mời "Gửi lại" nữa (gửi lại =
         // chạy lượt thứ hai, có thể tạo job huấn luyện trùng).
         updateItem(resolved.itemId, (item) =>
           item.kind === "error" ? { ...item, retryText: undefined, error: { code: "disconnected" } } : item,
         );
-        if (resolved.kind === "ended") showTurnEnd(resolved.end, undefined, resolved.itemId);
+        if (resolved.kind === "ended") {
+          showTurnEnd(resolved.end, undefined, resolved.itemId);
+          bumpRevision();
+        }
       } else if (event.turn_id && event.turn_id === currentTurnId.current) {
         if (event.type === "turn_start") currentTurnStarted.current = true;
         if (isTurnEnd(event)) activeTurnEnd.current = turnEnd(event);
       }
 
+      // Mốc trong phiên (như rebuildTimeline dựng khi phát lại): /agent/reset ở nơi khác, nạp phiên chỉ được một phần.
+      // Dòng báo nạp-một-phần trên đầu khung chat: tới khi có lượt mới.
+      if (event.type === "session_reset") push({ kind: "notice", code: "sessionReset" });
+      else if (event.type === "session_restored_partial") {
+        push({ kind: "notice", code: "sessionRestoredPartial" });
+        setRestoredPartial(true);
+      } else if (event.type === "turn_start") setRestoredPartial(false);
+
       setJobs((prev) => applyJobEvent(prev, event));
+      // Lượt mới (của tab này hay tab khác): thẻ đã xử lý thôi bám cuối khung chat - kết quả ở thẻ job.
+      if (event.type === "turn_start") setPendingActions((prev) => hideResolvedActions(prev));
       if (!isStaleAction(event.seq, restoredSeq.current)) setPendingActions((prev) => applyActionEvent(prev, event));
 
       const jobId = event.job_id ? String(event.job_id) : null;
       if (!jobId) return;
-      // job_watch: job có sẵn được watch_job theo dõi - cũng phải mở kênh nền, kể cả khi phát lại sau tải lại trang.
+      // job_watch: job có sẵn được watch_job theo dõi - cũng phải mở kênh nền.
       if (event.type === "job_started" || event.type === "job_watch") {
         // Job hết giờ chờ (job_watch_timeout) rồi được theo dõi lại: phải báo được kết quả lần nữa.
         finishedJobs.current.delete(jobId);
         setWatching((prev) => (prev.includes(jobId) ? prev : [...prev, jobId]));
-        if (event.type === "job_started" && !quiet) announce("jobStarted", { id: jobId.slice(0, 8) });
+        if (event.type === "job_started") announce("jobStarted", { id: jobId.slice(0, 8) });
       } else if (event.type && END_EVENTS.has(event.type)) {
         setWatching((prev) => prev.filter((id) => id !== jobId));
         if (!finishedJobs.current.has(jobId)) {
           finishedJobs.current.add(jobId);
-          if (!quiet) {
-            push({ kind: "job", jobId });
-            // Hết giờ chờ KHÔNG có nghĩa job hỏng - chỉ là watcher thôi theo dõi.
-            const code = event.type === "job_done" ? "jobDone" : event.type === "job_watch_timeout" ? "jobTimeout" : "jobFailed";
-            announce(code, { id: jobId.slice(0, 8) });
-          }
+          push({ kind: "job", jobId });
+          // Hết giờ chờ KHÔNG có nghĩa job hỏng - chỉ là watcher thôi theo dõi.
+          const code = event.type === "job_done" ? "jobDone" : event.type === "job_watch_timeout" ? "jobTimeout" : "jobFailed";
+          announce(code, { id: jobId.slice(0, 8) });
         }
       }
     },
-    [announce, push, showTurnEnd, updateItem],
+    [announce, bumpRevision, finishOpenTurn, push, showTurnEnd, updateItem],
   );
 
-  // Hiển thị chat sống qua reload (lib/chatStorage.ts, sessionStorage của tab). Nạp trong layout effect: chạy
-  // TRƯỚC lần vẽ đầu (không nháy màn hình chào) và trước mọi effect thường - kể cả effect nối lại phiên bên dưới,
-  // nên thông báo "đã nối lại phiên" và sự kiện phát lại (chạy im lặng) nằm sau các tin cũ.
-  const skipNextSave = useRef(false);
-  // Tab đã có bản lưu chat (kể cả rỗng sau "Cuộc trò chuyện mới"): effect nối lại phiên không chèn thông báo
-  // "tin cũ không hiện lại được" - thông báo đó chỉ còn đúng khi storage không dùng được.
-  const chatRestored = useRef(false);
-  useIsomorphicLayoutEffect(() => {
-    const saved = loadChat<ChatItem, JobView, ActiveDataset>(userKey, readStoredSession(userKey));
-    chatRestored.current = saved !== null;
-    restoredSeq.current = typeof saved?.lastSeq === "number" ? saved.lastSeq : null;
-    if (!saved) return;
-    const restored = prepareRestored(saved.items, saved.jobs, saved.pendingTurns);
-    if (restored.items.length) {
-      nextId.current = Math.max(nextId.current, restored.nextId);
-      // Job đã có KẾT QUẢ: job_done tới sau không chèn thẻ thứ hai.
-      restored.reportedJobIds.forEach((jobId) => finishedJobs.current.add(jobId));
-      // Lượt bị đứt luồng đang chờ: đăng ký lại để turn_done (phát lại hoặc tới sau) hiện câu trả lời
-      // ngay dưới item của nó, thay vì item hứa "câu trả lời sẽ hiện ở đây" mà không bao giờ tới.
-      for (const turn of restored.pendingTurns) orphans.current.add(turn.turnId, turn.itemId, turn.confirmed);
-      if (restored.pendingTurns.length) setProbeEvents(true);
-      setItems(restored.items);
-      setJobs(saved.jobs);
-    }
-    const dataset = saved.activeDataset;
-    if (dataset) {
-      setActiveDataset({ ...dataset, problemType: isProblemType(dataset.problemType) ? dataset.problemType : undefined });
-    }
-    // Lần ghi cùng đợt với bước nạp còn thấy state rỗng ban đầu - bỏ qua, lần render sau mới ghi.
-    if (restored.items.length || dataset) skipNextSave.current = true;
-  }, [userKey]);
+  /** Sự kiện đã có trong lịch sử tới lại (qua kênh nào) là trùng. Chịu được sự kiện hỏng. */
+  const acceptHistorySeqs = useCallback((events: AgentEvent[]) => {
+    for (const event of events) seq.current.accept((event as AgentEvent | null | undefined)?.seq);
+  }, []);
 
+  /** Lịch sử của phiên `target` đã tải và dựng xong: hiện lại cuộc trò chuyện rồi mở kênh sự kiện (after = seq cuối). */
+  const applyHistory = useCallback(
+    (target: string, history: PreparedHistory, events: AgentEvent[]) => {
+      acceptHistorySeqs(events);
+      restoredSeq.current = history.lastSeq;
+      nextId.current = history.items.length + 1;
+      history.finishedJobIds.forEach((jobId) => finishedJobs.current.add(jobId));
+      openTurn.current = history.openTurn ? { ...history.openTurn, running: null } : null;
+      sessionRef.current = target;
+      loadingFor.current = null;
+      loadController.current = null;
+      setItems(history.items);
+      setJobs(history.jobs);
+      setActiveDataset(history.activeDataset);
+      setRestoredPartial(history.restoredPartial);
+      setSessionId(target);
+      // Kênh nền mở với after = seq cuối lịch sử; historyLoading tắt khi `hello` tới (hoặc kênh lỗi, hoặc HELLO_WAIT_MS).
+      setProbeEvents(true);
+      setHistoryRetrying(false);
+    },
+    [acceptHistorySeqs],
+  );
+
+  /**
+   * Tải được lịch sử của phiên `target` nhưng không dựng lại được (sự kiện hỏng - lỗi phía trình duyệt, thử lại vẫn
+   * hỏng): thôi nạp, báo bằng một dòng lỗi, GIỮ phiên (?s=, agent phía server vẫn nhớ ngữ cảnh) và mở khoá ô soạn tin
+   * để chat tiếp. Kênh sự kiện vẫn mở (after = seq cuối): thẻ đang chờ, job đang theo dõi, lượt đang chạy tới qua `hello`.
+   */
+  const showUnreadableHistory = useCallback(
+    (target: string, events: AgentEvent[], lastSeq: number, error: unknown) => {
+      console.error("[agent] Không dựng lại được lịch sử của phiên", target, error);
+      acceptHistorySeqs(events);
+      seq.current.accept(lastSeq);
+      restoredSeq.current = seq.current.last;
+      sessionRef.current = target;
+      loadingFor.current = null;
+      loadController.current = null;
+      setSessionId(target);
+      push({ kind: "error", error: { code: "historyUnreadable" } });
+      setProbeEvents(true);
+      setHistoryLoading(false);
+      setHistoryRetrying(false);
+    },
+    [acceptHistorySeqs, push],
+  );
+
+  /**
+   * Thử nạp lịch sử nhiều lần vẫn lỗi tạm thời (kho lịch sử chết lâu): thôi nạp, báo bằng một dòng lỗi và mở khoá ô
+   * soạn tin. KHÔNG nhận phiên (chưa biết seq của nó - mở kênh sự kiện với after = 0 sẽ phát lại sự kiện cũ như mới):
+   * tin gửi bây giờ mở cuộc trò chuyện mới; mở lại phiên này (thanh bên, tải lại trang) thì nạp lại từ đầu.
+   */
+  const showHistoryUnavailable = useCallback(() => {
+    loadingFor.current = null;
+    loadController.current = null;
+    push({ kind: "error", error: { code: "historyUnavailable" } });
+    setHistoryLoading(false);
+    setHistoryRetrying(false);
+  }, [push]);
+
+  /**
+   * Nạp lịch sử của phiên `target` (màn hình vừa được dọn). Lỗi mạng / API tạm thời thì thử lại, chờ lâu dần, quá số
+   * lần thì showHistoryUnavailable; 404 (hoặc lỗi API không tạm thời) -> phiên không còn; dựng lỗi ->
+   * showUnreadableHistory (không thử lại). dropSession (đổi cuộc trò chuyện) và rời trang huỷ lần nạp: kết quả tới muộn
+   * không chạm state.
+   */
+  const loadHistory = useCallback(
+    (target: string) => {
+      const at = epoch.current;
+      const controller = new AbortController();
+      loadController.current = controller;
+      loadingFor.current = target;
+      setHistoryLoading(true);
+
+      (async () => {
+        for (let failures = 1; ; failures += 1) {
+          const result = await attemptHistory(
+            () => getSessionEvents(tokenRef.current, target, { signal: controller.signal }),
+            prepareHistory,
+          );
+          if (controller.signal.aborted || at !== epoch.current) return;
+          if (result.kind === "ok") return applyHistory(target, result.value, result.events);
+          if (result.kind === "broken") return showUnreadableHistory(target, result.events, result.lastSeq, result.error);
+          if (result.kind === "missing") return markSessionMissing(at);
+          // Mạng, 503 history_unavailable, 401 (token đang được làm mới): thử lại, chờ lâu dần - có giới hạn.
+          const delay = historyRetryDelay(failures);
+          if (delay === null) return showHistoryUnavailable();
+          setHistoryRetrying(true);
+          await sleep(delay, controller.signal);
+          if (controller.signal.aborted) return;
+        }
+      })();
+    },
+    [applyHistory, markSessionMissing, showHistoryUnavailable, showUnreadableHistory],
+  );
+
+  /** Dọn màn hình rồi mở phiên `target` (null: màn hình chào). Không ghi URL. */
+  const switchTo = useCallback(
+    (target: string | null) => {
+      clearConversation();
+      if (target) loadHistory(target);
+    },
+    [clearConversation, loadHistory],
+  );
+
+  // ?s= trên URL đổi: người dùng mở phiên khác / bỏ ?s= (link, nút Back) thì đổi theo; tiếng vọng lần ghi của chính
+  // hook (kể cả tới trễ, sau lần ghi mới hơn) thì không làm gì - xem sessionSwitch.
   useEffect(() => {
-    if (skipNextSave.current) {
-      skipNextSave.current = false;
-      return;
-    }
-    // Đang nối lại phiên thì state sessionId còn null: dùng session_id đã lưu của tab để bản ghi khớp phiên.
-    saveChat(userKey, {
-      sessionId: sessionId ?? readStoredSession(userKey),
-      items,
-      jobs,
-      pendingTurns: orphans.current.pending(),
-      activeDataset,
-      // Chưa phát lại xong sau reload thì seq.last còn nhỏ: giữ mốc đã lưu, không lùi về 0.
-      lastSeq: Math.max(seq.current.last, restoredSeq.current ?? 0),
+    const rendered = sessionIdFromUrl || null;
+    const action = sessionSwitch({
+      rendered,
+      live: sessionFromSearch(window.location.search),
+      loading: loadingFor.current,
+      shown: sessionRef.current,
     });
-  }, [items, jobs, sessionId, userKey, activeDataset]);
-
-  // session_id theo tab: lưu mỗi khi đổi để tải lại trang còn nối lại được.
-  useEffect(() => {
-    if (sessionId) writeStoredSession(userKey, sessionId);
-  }, [sessionId, userKey]);
-
-  // Tải lại trang: nối lại phiên cũ nếu agent server còn giữ nó.
-  useEffect(() => {
-    const stored = readStoredSession(userKey);
-    if (!stored) return;
-
-    const controller = new AbortController();
-    let cancelled = false;
-    const gen = generation.current;
-    const replayed = new Set<string>();
-    setRestoring(true);
-    replaying.current = true;
-
-    (async () => {
-      // Hai mốc riêng: chờ phản hồi đầu (server còn kiểm token), rồi mới tới 4 giây đọc phát lại.
-      let timer = window.setTimeout(() => controller.abort(), RESTORE_CONNECT_MS);
-      let outcome: "restored" | "gone" | "unreachable" = "unreachable";
-      try {
-        const res = await postJson(
-          "/agent/events",
-          { session_id: stored, access_token: tokenRef.current, after: 0 },
-          controller.signal,
-        );
-        if (res.status === 404 || res.status === 403) {
-          // 404: server đã dọn phiên (khởi động lại / quá hạn) hoặc phiên không phải
-          // của người này (server trả 404 cho cả hai). 401 thì KHÔNG bỏ: chỉ là token
-          // hết hạn - đăng nhập lại là dùng tiếp được đúng phiên đó.
-          outcome = "gone";
-        } else if (res.ok) {
-          window.clearTimeout(timer);
-          timer = window.setTimeout(() => controller.abort(), RESTORE_REPLAY_MS);
-          outcome = "restored";
-          await readSSE(res, (name, data) => {
-            if (gen !== generation.current) return;
-            if (name === "hello" || name === "reconnect") {
-              if (Array.isArray(data.watching)) setWatching(data.watching);
-              setJobs((prev) => applyWatchState(prev, data.watching, data.auto_activate, data.auto_activate_constraints));
-              setPendingActions((prev) => reconcileActions(prev, data.pending_actions, name === "hello" ? data.last_seq : data.pending_seq));
-              if (name === "hello") adoptRunningTurn(data.turn_id);
-              return;
-            }
-            if (data.job_id && (data.type === "job_started" || data.type === "job_watch")) replayed.add(String(data.job_id));
-            ingest(data);
-          }).catch(() => undefined); // abort sau RESTORE_REPLAY_MS là bình thường
-        }
-        // Còn lại là 5xx (vd proxy báo agent đang khởi động lại): chưa chắc phiên đã mất - giữ lại.
-      } catch {
-        // Không tới được agent server (mạng, quá giờ chờ): giữ session_id, coi như chưa biết.
-        outcome = "unreachable";
-      } finally {
-        window.clearTimeout(timer);
-        // Bị huỷ (cleanup) thì không đụng tới: lần chạy sau của effect có thể đang phát lại.
-        if (!cancelled) {
-          replaying.current = false;
-          setRestoring(false);
-        }
-      }
-      if (cancelled) return;
-      if (outcome === "gone") {
-        writeStoredSession(userKey, null);
-        // Báo rõ thay vì im lặng: server khởi động lại / dọn phiên thì job đang theo dõi và lời hứa
-        // "train xong tự kích hoạt" cũng mất theo (chỉ nằm trong RAM của agent server).
-        markSessionLost();
-        // Lượt đang chờ khôi phục từ bản lưu không bao giờ có kết quả nữa: báo ngay dưới item của nó.
-        dropOrphans(true);
-        return;
-      }
-      // Kể cả khi chưa tới được server: dùng tiếp session_id đã lưu. Server thật sự mất
-      // phiên thì lượt chat sau nhận session_id mới và adoptSession báo cho người dùng.
-      adoptSession(stored);
-      if (outcome === "restored") {
-        const notice = restoredNotice(chatRestored.current, [...replayed]);
-        if (notice) push(notice);
-        setProbeEvents(true);
-      } else {
-        unreplayed.current = true;
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      replaying.current = false;
-      controller.abort();
-      setRestoring(false);
-    };
-  }, [adoptSession, adoptRunningTurn, dropOrphans, ingest, markSessionLost, push, userKey]);
+    if (action === "open" || action === "clear") switchTo(rendered);
+  }, [sessionIdFromUrl, switchTo]);
 
   // Trạng thái agent server. Upload vẫn chạy được khi LLM chưa cấu hình.
   useEffect(() => {
@@ -570,7 +749,7 @@ export function useAgentSession(token: string, userKey: string) {
     };
   }, []);
 
-  // Kênh sự kiện nền: chỉ mở khi có job đang được theo dõi (hoặc vừa khôi phục phiên).
+  // Kênh sự kiện nền: chỉ mở khi có job đang được theo dõi (hoặc vừa mở phiên từ lịch sử).
   const hasWatching = watching.length > 0;
   const listen = hasWatching || probeEvents;
   useEffect(() => {
@@ -581,6 +760,10 @@ export function useAgentSession(token: string, userKey: string) {
     const controller = new AbortController();
     let stopped = false;
     const gen = generation.current;
+    const at = epoch.current;
+    const helloTimer = window.setTimeout(() => {
+      if (!stopped && gen === generation.current) setHistoryLoading(false);
+    }, HELLO_WAIT_MS);
 
     (async () => {
       let failures = 0;
@@ -591,33 +774,36 @@ export function useAgentSession(token: string, userKey: string) {
             { session_id: sessionId, access_token: tokenRef.current, after: seq.current.last },
             controller.signal,
           );
-          if (res.status === 404) {
-            // Phiên đã bị dọn trên server (agent khởi động lại / quá hạn): không còn
-            // ai theo dõi job, agent cũng không còn nhớ hội thoại - báo người dùng.
-            if (!stopped && gen === generation.current) {
-              setStream("idle");
-              // Lượt đang chờ kết quả thuộc phiên đã mất: sẽ không bao giờ có kết quả.
-              dropOrphans(true);
-              forgetSession();
-              markSessionLost();
+          if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            if (isSessionNotFound(res.status, body)) {
+              // Phiên không còn (bị xoá ở tab khác, hết hạn): báo người dùng, tin sau mở phiên mới.
+              if (!stopped && gen === generation.current) {
+                setStream("idle");
+                markSessionMissing(at);
+              }
+              return;
             }
-            return;
+            throw new AgentHttpError(res.status, `HTTP ${res.status}`);
           }
-          if (!res.ok) throw new AgentHttpError(res.status, `HTTP ${res.status}`);
 
           setStream("live");
           let reconnected = false;
           await readSSE(res, (name, data) => {
             if (gen !== generation.current) return;
             if (name === "hello") {
-              // Vừa tải lại trang mà chưa phát lại được lịch sử: sự kiện tới mốc này là CŨ.
-              if (unreplayed.current && typeof data.last_seq === "number") {
-                replayUntil.current = data.last_seq;
-                unreplayed.current = false;
+              rewindSeq(data.last_seq);
+              // Job đang được theo dõi: kênh nền phải mở tới khi chúng xong (vừa mở phiên thì chỉ hello biết).
+              if (Array.isArray(data.watching)) {
+                const live = data.watching.map(String);
+                setWatching((prev) => [...prev, ...live.filter((id: string) => !prev.includes(id))]);
               }
               setJobs((prev) => applyWatchState(prev, data.watching, data.auto_activate, data.auto_activate_constraints));
+              // Thẻ xác nhận CHỈ lấy từ đây (kèm token mới), không dựng từ nhật ký.
               setPendingActions((prev) => reconcileActions(prev, data.pending_actions, data.last_seq));
+              settleOpenTurn(data.turn_id);
               adoptRunningTurn(data.turn_id);
+              setHistoryLoading(false);
               return;
             }
             if (name === "reconnect") {
@@ -625,6 +811,8 @@ export function useAgentSession(token: string, userKey: string) {
               if (Array.isArray(data.watching)) setWatching(data.watching);
               setJobs((prev) => applyWatchState(prev, data.watching, data.auto_activate, data.auto_activate_constraints));
               setPendingActions((prev) => reconcileActions(prev, data.pending_actions, data.pending_seq));
+              // Lượt dở dang không chạy mà cả kênh không mang kết thúc của nó: lượt đã bỏ dở thật.
+              if (openTurn.current?.running === false) openTurn.current = null;
               // Còn chờ kết quả của lượt bị đứt thì giữ kênh mở tiếp - có hạn (expireOrphans).
               expireOrphans();
               if (!orphans.current.size) setProbeEvents(false);
@@ -638,6 +826,8 @@ export function useAgentSession(token: string, userKey: string) {
           failures = 0;
         } catch {
           if (stopped) return;
+          // Mở phiên mà kênh chưa tới được server: hiện lịch sử đã tải, kênh thử lại ở nền.
+          setHistoryLoading(false);
           // Kênh lỗi liên tục (5xx, proxy cắt sớm) cũng phải tính vào thời gian chờ. Chỉ đóng kênh
           // khi vừa bỏ lượt cuối - kênh mở để khôi phục phiên thì giữ tới `reconnect` đầu tiên.
           if (expireOrphans() > 0 && !orphans.current.size) setProbeEvents(false);
@@ -652,8 +842,9 @@ export function useAgentSession(token: string, userKey: string) {
     return () => {
       stopped = true;
       controller.abort();
+      window.clearTimeout(helloTimer);
     };
-  }, [sessionId, listen, ingest, forgetSession, markSessionLost, dropOrphans, expireOrphans, adoptRunningTurn]);
+  }, [sessionId, listen, eventsNonce, ingest, markSessionMissing, expireOrphans, adoptRunningTurn, settleOpenTurn, rewindSeq]);
 
   // NextAuth làm mới access token (sống 15 phút) khi gần hết hạn. Báo ngay cho
   // agent: token chỉ tới agent theo request, nên một lượt chat dài qua lúc hết
@@ -663,13 +854,20 @@ export function useAgentSession(token: string, userKey: string) {
   useEffect(() => {
     if (!sessionId || !token || token === sentToken.current) return;
     const controller = new AbortController();
+    const at = epoch.current;
     let timer: number | undefined;
     const attempt = (n: number) => {
       postJson("/agent/token", { session_id: sessionId, access_token: token }, controller.signal)
-        .then((res) => {
-          // 404: server không còn phiên này - gửi lại cũng vô ích; lượt chat sau mang token mới.
-          if (res.ok || res.status === 404) {
+        .then(async (res) => {
+          if (res.ok) {
             sentToken.current = token;
+            return;
+          }
+          if (res.status === 404) {
+            // Server không còn phiên này - gửi lại cũng vô ích; lượt chat sau mang token mới.
+            sentToken.current = token;
+            const body = await res.json().catch(() => null);
+            if (isSessionNotFound(res.status, body)) markSessionMissing(at);
             return;
           }
           throw new AgentHttpError(res.status, `HTTP ${res.status}`);
@@ -684,7 +882,7 @@ export function useAgentSession(token: string, userKey: string) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [sessionId, token]);
+  }, [sessionId, token, markSessionMissing]);
 
   // Rời trang: huỷ luồng lượt chat đang đọc (lượt vẫn chạy nốt trên server).
   useEffect(() => {
@@ -692,6 +890,7 @@ export function useAgentSession(token: string, userKey: string) {
     return () => {
       unmounted.current = true;
       sendController.current?.abort();
+      loadController.current?.abort();
     };
   }, []);
 
@@ -699,6 +898,9 @@ export function useAgentSession(token: string, userKey: string) {
     async (text: string) => {
       const content = text.trim();
       if (!content || busy) return;
+      const at = epoch.current;
+      // Lượt dở dang của lịch sử đã biết là không chạy: từ đây là lượt mới, sự kiện không còn thuộc về nó.
+      if (openTurn.current && openTurn.current.running !== true) openTurn.current = null;
 
       push({ kind: "user", text: content });
       setSending(true);
@@ -725,6 +927,11 @@ export function useAgentSession(token: string, userKey: string) {
         );
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
+          if (isSessionNotFound(res.status, data)) {
+            // Phiên đã bị xoá / hết hạn: tin này chưa được chạy. Báo rõ; gửi lại sẽ mở phiên mới.
+            markSessionMissing(at);
+            return;
+          }
           throw new AgentHttpError(res.status, typeof data.detail === "string" ? data.detail : `HTTP ${res.status}`);
         }
         started = true;
@@ -732,20 +939,16 @@ export function useAgentSession(token: string, userKey: string) {
         let reply: ChatReply | null = null;
         let failure: AgentHttpError | null = null;
         await readSSE(res, (name, data) => {
-          if (unmounted.current) return;
+          if (unmounted.current || at !== epoch.current) return;
           if (name === "session") {
             adoptSession(data.session_id);
+            rewindSeq(data.start_seq);
             turnStartSeq.current = typeof data.start_seq === "number" ? data.start_seq : null;
-            // Khôi phục không tới được server: luồng này phát lại bộ đệm cũ tới start_seq.
-            if (unreplayed.current && turnStartSeq.current !== null) {
-              replayUntil.current = turnStartSeq.current;
-              unreplayed.current = false;
-            }
           } else if (name === "reply") reply = data as ChatReply;
           else if (name === "error") failure = new AgentHttpError(data.status_code ?? 502, data.detail || "");
           else ingest(data);
         });
-        if (unmounted.current) return;
+        if (unmounted.current || at !== epoch.current) return;
 
         if (failure) throw failure;
         if (!reply) throw new Error("disconnected");
@@ -759,7 +962,8 @@ export function useAgentSession(token: string, userKey: string) {
         const datasetId = traceRef.current.activeDatasetId;
         if (datasetId) setActiveDataset((prev) => (prev?.id === datasetId ? prev : { id: datasetId }));
       } catch (error) {
-        if (unmounted.current) return;
+        // Rời trang, hoặc đã sang cuộc trò chuyện khác (luồng bị huỷ): lượt vẫn chạy nốt trên server.
+        if (unmounted.current || at !== epoch.current) return;
         const trace = traceRef.current.steps.length || traceRef.current.jobIds.length ? traceRef.current : undefined;
         // Lượt đã tạo job - hoặc đã GỬI lệnh tạo job (start_training) mà chưa rõ kết quả - rồi
         // lỗi ở bước sau: gửi lại là có thể chạy thêm một job trùng hàng giờ.
@@ -821,17 +1025,22 @@ export function useAgentSession(token: string, userKey: string) {
           }
         }
       } finally {
-        turnActive.current = false;
-        turnStartSeq.current = null;
-        currentTurnId.current = null;
-        if (sendController.current === controller) sendController.current = null;
-        if (!unmounted.current) {
-          setSending(false);
-          setLiveTrace(null);
+        // Đã sang cuộc trò chuyện khác giữa lượt: dropSession đã dọn trạng thái lượt (và có thể đã có lượt mới).
+        if (sendController.current === controller) {
+          sendController.current = null;
+          turnActive.current = false;
+          turnStartSeq.current = null;
+          currentTurnId.current = null;
+          if (!unmounted.current) {
+            setSending(false);
+            // Lượt dở dang của lịch sử vẫn đang chạy (vd tin này bị 409): hiện lại tiến độ của nó.
+            setLiveTrace(openTurn.current?.running ? openTurn.current.trace : null);
+            bumpRevision();
+          }
         }
       }
     },
-    [adoptSession, announce, busy, ingest, push, sessionId, showTurnEnd, token],
+    [adoptSession, announce, bumpRevision, busy, ingest, markSessionMissing, push, rewindSeq, sessionId, showTurnEnd, token],
   );
 
   /** Trả về lỗi, hoặc null nếu tải lên thành công. */
@@ -839,6 +1048,7 @@ export function useAgentSession(token: string, userKey: string) {
     async (pending: PendingUpload): Promise<AgentError | null> => {
       // Không trả null ở đây: null nghĩa là "đã tải lên", ô nhập sẽ bỏ file đi.
       if (busy) return { code: "busy" };
+      const at = epoch.current;
       const form = new FormData();
       form.append("file", pending.file);
       form.append("data_name", pending.name.trim() || defaultDatasetName(pending.file.name));
@@ -848,86 +1058,60 @@ export function useAgentSession(token: string, userKey: string) {
       setUploadProgress(0);
       try {
         const { status, body } = await uploadWithProgress(form, token, (percent) => {
-          if (!unmounted.current) setUploadProgress(percent);
+          if (!unmounted.current && at === epoch.current) setUploadProgress(percent);
         });
         // Rời trang khi đang tải lên: dataset vẫn vào kho, chỉ không cập nhật giao diện nữa.
         if (unmounted.current) return null;
+        // Đã sang cuộc trò chuyện khác: dataset (nếu thành công) thuộc phiên cũ, không chèn vào cuộc hiện tại.
+        const current = at === epoch.current;
+        if (isSessionNotFound(status, body)) {
+          // Phiên không còn: file CHƯA được lưu - giữ trong ô nhập, tải lại sẽ mở phiên mới.
+          if (current) markSessionMissing(at);
+          return { code: "server" };
+        }
         if (status === 401 || status === 403) return { code: "auth" };
         if (status !== 200) return { code: "server", detail: typeof body?.detail === "string" ? body.detail : `HTTP ${status}` };
-        const dataset = body.dataset as UploadedDataset;
-        adoptSession(body.session_id);
-        push({ kind: "upload", dataset });
-        setActiveDataset({ id: dataset.id, name: dataset.name, problemType: dataset.type });
+        if (current) {
+          const dataset = body.dataset as UploadedDataset;
+          adoptSession(body.session_id);
+          push({ kind: "upload", dataset });
+          setActiveDataset({ id: dataset.id, name: dataset.name, problemType: dataset.type });
+        }
         return null;
       } catch {
         return { code: "network" };
       } finally {
-        if (!unmounted.current) setUploadProgress(null);
+        if (!unmounted.current && at === epoch.current) setUploadProgress(null);
       }
     },
-    [adoptSession, busy, push, sessionId, token],
+    [adoptSession, busy, markSessionMissing, push, sessionId, token],
   );
 
-  const resetInner = useCallback(async () => {
-    // /agent/reset xoá lịch sử nhưng GIỮ phiên và job đang theo dõi. Dùng tiếp phiên
-    // đó: job đang chạy vẫn báo về, và token mới vẫn tới watcher qua /agent/token.
-    // Bỏ phiên đi thì watcher của nó chạy tiếp tới 26 giờ với token đã hết hạn.
-    // Vì vậy CHỈ bỏ phiên khi server nói rõ không còn phiên đó (200 + ok:false);
-    // mọi lỗi khác (409 đang chạy lượt, 401, 5xx, mất mạng) giữ nguyên tất cả.
-    if (sessionId) {
-      const res = await postJson("/agent/reset", { message: "reset", session_id: sessionId, access_token: token }).catch(() => null);
-      if (unmounted.current) return;
-      if (!res) {
-        push({ kind: "error", error: { code: "network" } });
-        return;
-      }
-      if (res.status === 409) {
-        // Lượt trước vẫn chạy trên server (vd luồng lượt chat đã đứt giữa chừng).
-        push({ kind: "error", error: { code: "busy" } });
-        return;
-      }
-      if (res.status === 401 || res.status === 403) {
-        push({ kind: "error", error: { code: "auth" } });
-        return;
-      }
-      const body = res.ok ? await res.json().catch(() => null) : null;
-      if (body?.ok === true) {
-        setItems([]);
-        setActiveDataset(null);
-        setPendingActions({});
-        // Câu trả lời muộn của lượt cũ không được rơi vào cuộc trò chuyện mới.
-        dropOrphans(false);
-        setProbeEvents(false);
-        return;
-      }
-      if (body?.ok !== false) {
-        push({ kind: "error", error: { code: "server", detail: `HTTP ${res.status}` } });
-        return;
-      }
-    }
+  /**
+   * "Cuộc trò chuyện mới": KHÔNG gọi /agent/reset (phiên cũ ở nguyên trong lịch sử, job của nó vẫn báo về nó). Chỉ
+   * dọn màn hình, đóng kênh và bỏ ?s= - phiên mới được tạo ở tin nhắn đầu. Đang gửi / tải lên / xác nhận thẻ thì
+   * chờ xong (nút bị khoá); đang nạp lịch sử thì được (bỏ nạp, về màn hình chào).
+   */
+  const reset = useCallback(() => {
+    if (sending || uploadProgress !== null || confirming) return;
+    clearConversation();
+    reportSession(null, "push");
+  }, [clearConversation, confirming, reportSession, sending, uploadProgress]);
 
-    // Server không còn phiên này (hoặc chưa có phiên): tin nhắn sau tạo phiên mới.
-    setItems([]);
-    setActiveDataset(null);
-    setPendingActions({});
-    forgetSession();
-    setJobs({});
-    finishedJobs.current.clear();
-  }, [dropOrphans, forgetSession, push, sessionId, token]);
-
-  const reset = useCallback(async () => {
-    if (busy || resettingRef.current) return;
-    // Đang chờ server reset thì khoá gửi / tải lên / reset tiếp: phản hồi tới muộn sẽ xoá mất tin
-    // nhắn gửi trong lúc chờ.
-    resettingRef.current = true;
-    setResetting(true);
-    try {
-      await resetInner();
-    } finally {
-      resettingRef.current = false;
-      if (!unmounted.current) setResetting(false);
-    }
-  }, [busy, resetInner]);
+  /**
+   * Điểm vào DUY NHẤT để giao diện (thanh bên) đổi cuộc trò chuyện: mở phiên `id` - nạp lịch sử rồi chat tiếp; phiên
+   * đang mở / đang nạp thì không làm gì. null: về màn hình chào (vd vừa xoá phiên đang mở) - như "Cuộc trò chuyện mới"
+   * nhưng không chờ lượt đang chạy (lượt đó chạy nốt trên server, vào lịch sử của phiên cũ). Mở phiên dùng pushState
+   * để nút Back quay lại cuộc trước; xoá phiên đang mở (null) dùng replaceState để Back không quay lại phiên 404.
+   */
+  const openSession = useCallback(
+    (id: string | null) => {
+      const target = id || null;
+      if (!target || target !== (loadingFor.current ?? sessionRef.current)) switchTo(target);
+      reportSession(target, target ? "push" : "replace");
+    },
+    [reportSession, switchTo],
+  );
 
   /** Ghép bản ghi job vừa lấy từ backend v1 (nút "Làm mới"). */
   const applyJobFromApi = useCallback((jobId: string, raw: Record<string, any>) => {
@@ -942,23 +1126,32 @@ export function useAgentSession(token: string, userKey: string) {
    * Bật/tắt tự kích hoạt model khi một job đang chạy xong (nút "Huỷ tự kích hoạt" trên thẻ job).
    * Server phát auto_activate_changed cho mọi kênh; cập nhật luôn tại chỗ để thẻ đổi ngay.
    */
-  const setAutoActivate = useCallback(async (jobId: string, enabled: boolean): Promise<boolean> => {
-    const session = sessionRef.current;
-    if (!session) return false;
-    const res = await postJson("/agent/auto-activate", {
-      session_id: session,
-      access_token: tokenRef.current,
-      job_id: jobId,
-      enabled,
-    }).catch(() => null);
-    if (!res?.ok || unmounted.current) return false;
-    setJobs((prev) =>
-      prev[jobId]
-        ? { ...prev, [jobId]: { ...prev[jobId], autoActivate: enabled, autoActivateCancelled: enabled ? undefined : true } }
-        : prev,
-    );
-    return true;
-  }, []);
+  const setAutoActivate = useCallback(
+    async (jobId: string, enabled: boolean): Promise<boolean> => {
+      const session = sessionRef.current;
+      if (!session) return false;
+      const at = epoch.current;
+      const res = await postJson("/agent/auto-activate", {
+        session_id: session,
+        access_token: tokenRef.current,
+        job_id: jobId,
+        enabled,
+      }).catch(() => null);
+      if (!res || unmounted.current || at !== epoch.current) return false;
+      if (!res.ok) {
+        // 404 khác (job không còn được theo dõi) chỉ là thất bại của nút này.
+        if (res.status === 404 && isSessionNotFound(res.status, await res.json().catch(() => null))) markSessionMissing(at);
+        return false;
+      }
+      setJobs((prev) =>
+        prev[jobId]
+          ? { ...prev, [jobId]: { ...prev[jobId], autoActivate: enabled, autoActivateCancelled: enabled ? undefined : true } }
+          : prev,
+      );
+      return true;
+    },
+    [markSessionMissing],
+  );
 
   /**
    * Nút Dừng: lượt đang chạy dừng ở ranh giới bước kế tiếp trên server (trước lời gọi LLM tiếp theo) và vẫn kết
@@ -967,16 +1160,22 @@ export function useAgentSession(token: string, userKey: string) {
   const cancelTurn = useCallback(async () => {
     const session = sessionRef.current;
     if (!session || !sendController.current) return;
+    const at = epoch.current;
     setStopping(true);
     const res = await postJson("/agent/cancel", {
       session_id: session,
       access_token: tokenRef.current,
       turn_id: currentTurnId.current,
     }).catch(() => null);
-    const body = res?.ok ? await res.json().catch(() => null) : null;
+    const body = res ? await res.json().catch(() => null) : null;
+    if (unmounted.current || at !== epoch.current) return;
+    if (res && isSessionNotFound(res.status, body)) {
+      markSessionMissing(at);
+      return;
+    }
     // Không có lượt nào đang chạy (vừa xong) hay lỗi mạng: thả nút ra để bấm lại được.
-    if (!unmounted.current && body?.ok !== true) setStopping(false);
-  }, []);
+    if (!res?.ok || body?.ok !== true) setStopping(false);
+  }, [markSessionMissing]);
 
   useEffect(() => {
     if (!sending) setStopping(false);
@@ -991,6 +1190,7 @@ export function useAgentSession(token: string, userKey: string) {
       const session = sessionRef.current;
       const action = actionsRef.current[actionId];
       if (!session || !action || action.status !== "pending") return "gone";
+      const at = epoch.current;
       const patch = (change: Partial<PendingActionView>) =>
         setPendingActions((prev) => (prev[actionId] ? { ...prev, [actionId]: { ...prev[actionId], ...change } } : prev));
       patch({ status: "submitting", error: undefined });
@@ -1003,11 +1203,14 @@ export function useAgentSession(token: string, userKey: string) {
         auto_activate: action.kind === "train" && action.offersAutoActivate ? autoActivate : null,
       }).catch(() => null);
       if (unmounted.current) return "network";
+      // Đã sang cuộc trò chuyện khác: thẻ này không còn trên màn hình.
+      if (at !== epoch.current) return "gone";
       if (!res) {
         patch({ status: "pending" });
         return "network";
       }
       const body = await res.json().catch(() => null);
+      if (at !== epoch.current) return "gone";
       if (res.ok) {
         const ok = decision === "reject" || body?.ok === true;
         patch({
@@ -1028,6 +1231,11 @@ export function useAgentSession(token: string, userKey: string) {
         }
         return "ok";
       }
+      if (isSessionNotFound(res.status, body)) {
+        // Phiên không còn (khác 404 "thẻ không có" - detail là {code, message}).
+        markSessionMissing(at);
+        return "gone";
+      }
       // Server trả detail {code, message} cho /agent/confirm (chuỗi với các lỗi chung như 401 / 422).
       const code = typeof body?.detail?.code === "string" ? body.detail.code : null;
       const detail =
@@ -1045,22 +1253,36 @@ export function useAgentSession(token: string, userKey: string) {
         patch({ status: "pending", error: detail });
         return "server";
       }
+      if (res.status === 403 && code === "bad_token") {
+        // Server vừa nạp lại phiên từ MongoDB và cấp token mới cho thẻ còn chờ (§7.6): giữ thẻ ở trạng thái chờ và mở
+        // lại kênh sự kiện ngay để `hello` mang token mới về (nếu thẻ đã hết hạn trên server thì reconcile đánh dấu hết).
+        patch({ status: "pending", staleToken: true, error: undefined });
+        setProbeEvents(true);
+        setEventsNonce((n) => n + 1);
+        return "staleToken";
+      }
       if (res.status === 409 || res.status === 404 || res.status === 403) {
-        // Thẻ đã xử lý / hết hạn / bị thay, sai mã, hoặc phiên không còn: không bấm lại được nữa.
+        // Thẻ đã xử lý / hết hạn / bị thay, sai mã: không bấm lại được nữa.
         patch({ status: "expired", error: detail });
         return "gone";
       }
       patch({ status: "pending", error: detail });
       return "server";
     },
-    [push],
+    [markSessionMissing, push],
   );
 
   return {
     items,
+    /** Phiên đang mở (null: chưa có - phiên mới tạo ở tin nhắn đầu). */
+    sessionId,
     sending,
-    restoring,
     busy,
+    historyLoading,
+    historyRetrying,
+    historyRevision,
+    /** Bộ nhớ agent của phiên đang mở chỉ khôi phục được một phần (tới khi có lượt mới): dòng báo trên đầu khung chat. */
+    restoredPartial,
     liveTrace,
     jobs,
     watching,
@@ -1073,6 +1295,7 @@ export function useAgentSession(token: string, userKey: string) {
     send,
     upload,
     reset,
+    openSession,
     applyJobFromApi,
     setJobActivated,
     setAutoActivate,
@@ -1082,4 +1305,3 @@ export function useAgentSession(token: string, userKey: string) {
     stopping,
   };
 }
-

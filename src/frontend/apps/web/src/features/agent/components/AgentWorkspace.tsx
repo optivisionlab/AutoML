@@ -1,20 +1,26 @@
 "use client";
 
-import { DragEvent, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { signIn, useSession } from "next-auth/react";
 import { useTranslations } from "next-intl";
-import { Bot, PanelRight, PanelRightClose, SquarePen, UploadCloud } from "lucide-react";
+import { brandAssets } from "@automl/assets/brand";
+import { AlertTriangle, Loader2, PanelLeft, PanelRight, PanelRightClose, UploadCloud } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/shared/components/ui/sheet";
 import { cn } from "@/shared/lib/utils";
 import AppLoading from "@/shared/components/common/AppLoading";
 import { useGetDatasetInfoQuery } from "@/core/api/datasetApi";
 import { MAX_UPLOAD_MB } from "../lib/agentApi";
+import { openSessionId } from "../lib/sessions";
+import { SESSION_PARAM, urlWithSession, type SessionUrlMode } from "../lib/sessionHistory";
 import { useAgentSession, type PendingUpload } from "../hooks/useAgentSession";
 import { useActivityText } from "./AgentActivityTimeline";
 import AgentWelcome from "./AgentWelcome";
 import ConnectionStatus from "./ConnectionStatus";
 import ContextPanel, { type PanelTab } from "./ContextPanel";
 import ConversationThread from "./ConversationThread";
+import SessionSidebar from "./SessionSidebar";
 import PromptComposer, { pickFile, type ComposerError, type PromptComposerHandle } from "./PromptComposer";
 
 /**
@@ -22,7 +28,8 @@ import PromptComposer, { pickFile, type ComposerError, type PromptComposerHandle
  * tài khoản đó.
  *
  * `key` theo id người dùng: đăng xuất rồi người khác đăng nhập trên cùng tab thì
- * trang được dựng lại từ đầu - không dùng tiếp session_id của người trước.
+ * trang được dựng lại từ đầu - không dùng tiếp state của người trước (phiên của người
+ * khác trên URL thì server trả 404, hook báo "phiên không còn").
  */
 export default function AgentWorkspace() {
   const t = useTranslations("Agent");
@@ -44,15 +51,28 @@ export default function AgentWorkspace() {
   // lượt chat đang chạy và tiến độ tải lên. Chỉ khoá gửi/tải lên và mời đăng nhập lại.
   const expired = (session as { error?: string } | null)?.error === "RefreshAccessTokenError";
   const userKey = String(user.id ?? user.email ?? "user");
-  return <Workspace key={userKey} token={user.access_token} userKey={userKey} expired={expired} />;
+  return <Workspace key={userKey} token={user.access_token} expired={expired} />;
 }
 
 const iconButton =
   "agent-focus inline-flex rounded-xl border border-automl-line bg-automl-surface p-2 text-automl-muted-strong transition-colors duration-200 hover:bg-automl-surface-muted";
 
-function Workspace({ token, userKey, expired }: { token: string; userKey: string; expired: boolean }) {
+function Workspace({ token, expired }: { token: string; expired: boolean }) {
   const t = useTranslations("Agent");
-  const agent = useAgentSession(token, userKey);
+  // Phiên đang mở nằm trên URL (?s=<session_id>): F5, tab mới, máy khác đều mở đúng cuộc trò chuyện.
+  const sessionIdFromUrl = useSearchParams()?.get(SESSION_PARAM) || null;
+  // Hook báo phiên server vừa cấp (tin nhắn đầu), phiên người dùng vừa mở (openSession) hoặc phiên đã bỏ (null): ghi
+  // lên URL bằng history.pushState (điều hướng tường minh -> nút Back quay về cuộc trước) hoặc history.replaceState
+  // (đồng bộ server / xoá phiên đang mở) - cả hai ĐỒNG BỘ trên window.location (hook dựa vào đó để bỏ qua tiếng vọng
+  // tới trễ). Next đồng bộ useSearchParams theo (không tải lại trang, không fetch RSC); giữ nguyên các tham số khác
+  // và hash. State null: như effect ?prompt= bên dưới. Thanh bên không gọi hàm này: dùng agent.openSession / agent.reset.
+  const setSessionInUrl = useCallback((id: string | null, mode: SessionUrlMode = "replace") => {
+    const next = urlWithSession(window.location, id);
+    if (next === null) return;
+    if (mode === "push") window.history.pushState(null, "", next);
+    else window.history.replaceState(null, "", next);
+  }, []);
+  const agent = useAgentSession(token, sessionIdFromUrl, setSessionInUrl);
   // Phiên đăng nhập hỏng: mọi lời gọi agent sẽ 401 - khoá thao tác như lúc bận.
   const locked = agent.busy || expired;
   const [pending, setPending] = useState<PendingUpload | null>(null);
@@ -74,6 +94,7 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
   const [dragging, setDragging] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [tab, setTab] = useState<PanelTab>("overview");
   const [datasetRows, setDatasetRows] = useState<Record<string, number>>({});
   const composerRef = useRef<PromptComposerHandle>(null);
@@ -81,6 +102,14 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
   const datasetInfo = useGetDatasetInfoQuery(agent.activeDataset?.id ?? "", { skip: !agent.activeDataset });
 
   const empty = agent.items.length === 0 && !agent.liveTrace;
+  const loadingHistory = agent.historyLoading;
+
+  const newChat = () => {
+    // Không gọi server: bỏ ?s=, phiên mới được tạo ở tin nhắn đầu. Đang nạp lịch sử vẫn bấm được (bỏ nạp).
+    agent.reset();
+    composerRef.current?.focus();
+  };
+  const newChatDisabled = !loadingHistory && (agent.busy || empty);
 
   const pickDataset = (dataset: { id: string; name: string }) => {
     agent.setActiveDataset({ id: dataset.id, name: dataset.name });
@@ -89,8 +118,8 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
     composerRef.current?.focus();
   };
 
-  const openDetails = () => {
-    setTab("job");
+  const openPanel = (next: PanelTab) => {
+    setTab(next);
     setPanelOpen(true);
     // Màn hình nhỏ: panel nằm trong sheet.
     if (window.matchMedia?.("(max-width: 1279px)").matches) setSheetOpen(true);
@@ -137,7 +166,9 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
     onActivated: (jobId: string) => agent.setJobActivated(jobId, true),
     onDeactivated: (jobId: string) => agent.setJobActivated(jobId, false),
     onSetAutoActivate: agent.setAutoActivate,
-    onOpenDetails: openDetails,
+    onOpenDetails: () => openPanel("job"),
+    activeDatasetId: agent.activeDataset?.id ?? null,
+    onOpenDataset: () => openPanel("dataset"),
   };
 
   const context = (
@@ -172,8 +203,8 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
 
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-agent-primary text-agent-primary-fg shadow-sm" aria-hidden>
-            <Bot className="h-6 w-6" />
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white p-1.5 shadow-sm ring-1 ring-slate-200/80 dark:bg-white/10 dark:ring-white/15" aria-hidden>
+            <Image src={brandAssets.logoNoText} alt="HAutoML" width={34} height={34} className="h-8 w-8 object-contain" priority />
           </div>
           <div className="min-w-0">
             <h1 className="text-2xl font-black tracking-tight text-automl-ink">{t("title")}</h1>
@@ -181,21 +212,10 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ConnectionStatus health={agent.health} stream={agent.stream} restoring={agent.restoring} />
-          <button
-            type="button"
-            onClick={async () => {
-              await agent.reset();
-              composerRef.current?.focus();
-            }}
-            disabled={locked || empty}
-            title={agent.busy ? t("header.waitBusy") : undefined}
-            className="agent-focus inline-flex items-center gap-1.5 rounded-xl border border-automl-line bg-automl-surface px-3 py-2 text-sm font-semibold text-automl-ink transition-colors duration-200 hover:bg-automl-surface-muted disabled:opacity-40"
-          >
-            <SquarePen className="h-4 w-4" aria-hidden />
-            <span className="hidden sm:inline">{t("header.newChat")}</span>
-            <span className="sr-only sm:hidden">{t("header.newChat")}</span>
+          <button type="button" onClick={() => setSessionsOpen(true)} aria-label={t("sessions.open")} className={cn(iconButton, "lg:hidden")}>
+            <PanelLeft className="h-4 w-4" aria-hidden />
           </button>
+          <ConnectionStatus health={agent.health} stream={agent.stream} />
           <button
             type="button"
             onClick={() => setPanelOpen((v) => !v)}
@@ -221,6 +241,16 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
       )}
 
       <div className="flex min-h-0 flex-1 gap-4">
+        <SessionSidebar
+          token={token}
+          sessionId={openSessionId(agent.sessionId, sessionIdFromUrl, agent.historyLoading)}
+          historyRevision={agent.historyRevision}
+          onOpenSession={agent.openSession}
+          onNewChat={newChat}
+          newChatDisabled={newChatDisabled}
+          mobileOpen={sessionsOpen}
+          onMobileOpenChange={setSessionsOpen}
+        />
         <div
           onDragOver={(event) => {
             event.preventDefault();
@@ -232,21 +262,39 @@ function Workspace({ token, userKey, expired }: { token: string; userKey: string
           onDrop={onDrop}
           className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-automl-line bg-automl-surface shadow-sm"
         >
-          {empty ? (
+          {empty && !loadingHistory ? (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <AgentWelcome composer={composer("hero")} busy={locked} onSend={agent.send} />
             </div>
           ) : (
             <>
-              <ConversationThread
-                items={agent.items}
-                liveTrace={agent.liveTrace}
-                jobs={agent.jobs}
-                actions={actions}
-                pendingActions={agent.pendingActions}
-                onDecide={agent.confirmAction}
-                busy={agent.busy}
-              />
+              {loadingHistory ? (
+                // Đang nạp lịch sử của phiên trên URL: ô soạn tin bên dưới bị khoá (agent.busy).
+                <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 text-center text-sm text-automl-muted">
+                  <Loader2 className="h-6 w-6 animate-spin text-agent-primary motion-reduce:animate-none" aria-hidden />
+                  <p>{agent.historyRetrying ? t("thread.historyRetrying") : t("thread.loadingHistory")}</p>
+                </div>
+              ) : (
+                <>
+                  {agent.restoredPartial && (
+                    // Bộ nhớ agent của phiên này chỉ khôi phục được một phần: báo tới khi có lượt mới (notice trong
+                    // hội thoại vẫn giữ đúng chỗ).
+                    <div role="note" className="flex shrink-0 items-start gap-2 border-b border-agent-warning/30 bg-agent-warning-soft px-4 py-2 text-xs text-agent-warning">
+                      <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+                      <p className="min-w-0 flex-1 break-words">{t("notice.sessionRestoredPartial")}</p>
+                    </div>
+                  )}
+                  <ConversationThread
+                    items={agent.items}
+                    liveTrace={agent.liveTrace}
+                    jobs={agent.jobs}
+                    actions={actions}
+                    pendingActions={agent.pendingActions}
+                    onDecide={agent.confirmAction}
+                    busy={agent.busy}
+                  />
+                </>
+              )}
               <div className="border-t border-automl-line bg-automl-surface/90 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur">
                 <div className="mx-auto w-full max-w-[820px]">{composer("docked")}</div>
               </div>

@@ -1072,8 +1072,7 @@
       "ready": "Ready",
       "degraded": "Agent has no LLM configured",
       "offline": "Cannot reach the agent",
-      "reconnecting": "Reconnecting job updates…",
-      "restoring": "Restoring previous session…"
+      "reconnecting": "Reconnecting job updates…"
     },
     "header": {
       "newChat": "New conversation",
@@ -1151,6 +1150,8 @@
       "noReply": "No answer arrived for the turn whose connection dropped. Ask the agent again for the result.",
       "disconnected": "Connection lost midway. The agent is still working on the server - its answer will appear here when it finishes. Do not resend a training request.",
       "network": "Cannot reach the agent API.",
+      "historyUnreadable": "Couldn't display this conversation's history. The agent still remembers the context - you can keep chatting.",
+      "historyUnavailable": "Couldn't load this conversation because the history store is temporarily unavailable. Try opening it again in a few minutes (from the sidebar or by reloading the page). A message sent now starts a new conversation.",
       "budget": "This turn exceeded its token budget and was stopped."
     },
     "thread": {
@@ -1160,13 +1161,59 @@
       "copied": "Copied",
       "retry": "Resend",
       "scrollToLatest": "Scroll to latest message",
-      "restored": "Reconnected to your previous session. The agent still remembers the conversation, but earlier messages cannot be shown again.",
-      "restoredJobs": "Jobs in this session:",
-      "sessionLost": "The agent server started a new session (it restarted or the old session expired). The agent no longer remembers the conversation above. Jobs keep running on the system - use Refresh on a job card to see its real status.",
+      "loadingHistory": "Loading conversation…",
+      "historyRetrying": "Could not load the conversation yet. Retrying…",
       "jobAlreadyRunning": "This turn already started a training job, which keeps running in the background. Resending would start a duplicate job - ask the agent about the job's status instead."
     },
+    "sessions": {
+      "label": "Conversation list",
+      "title": "Conversations",
+      "newChat": "New conversation",
+      "open": "Open conversation list",
+      "close": "Close list",
+      "collapse": "Collapse conversation list",
+      "expand": "Expand conversation list",
+      "search": "Search conversations",
+      "searchPlaceholder": "Search conversations…",
+      "searchClear": "Close search",
+      "searchEmpty": "No matching conversations.",
+      "groupToday": "Today",
+      "groupWeek": "Last 7 days",
+      "groupMonth": "Last 30 days",
+      "groupOlder": "Older",
+      "empty": "No conversations yet. Send your first message to start.",
+      "loading": "Loading conversations…",
+      "loadMore": "Load more",
+      "loadingMore": "Loading…",
+      "unavailable": "Conversation history is unavailable right now.",
+      "retry": "Retry",
+      "loadFailed": "Could not load the list.",
+      "untitled": "Conversation",
+      "active": "Running",
+      "newResult": "New result",
+      "menu": "Conversation options",
+      "rename": "Rename",
+      "renameLabel": "Conversation name",
+      "renameTooLong": "The name can be at most {max} characters.",
+      "renameFailed": "Could not rename. The previous name was restored.",
+      "delete": "Delete",
+      "deleteTitle": "Delete this conversation?",
+      "deleteDescription": "\"{title}\" will be permanently deleted with its whole history. Jobs already created keep running on the system.",
+      "deleteConfirm": "Delete",
+      "deleteCancel": "Cancel",
+      "deleteBusy": "This conversation is running a turn. Stop it or wait until it finishes, then delete.",
+      "deleteFailed": "Could not delete the conversation. Please try again."
+    },
+    "notice": {
+      "sessionLost": "The agent server started a new session (it restarted or the old session expired). The agent no longer remembers the conversation above. Jobs keep running on the system - use Refresh on a job card to see its real status.",
+      "sessionMissing": "This conversation no longer exists on the server (it was deleted, it expired, or it belongs to another account). Your next message starts a new conversation. Jobs already created keep running on the system - use Refresh on a job card to see their real status.",
+      "sessionReset": "From here the agent started over and does not remember the conversation above.",
+      "sessionRestoredPartial": "The agent could only partly restore its memory of this conversation: it still has the earlier questions and answers, but the configuration and dataset in use need to be checked again."
+    },
     "upload": {
-      "added": "Added <b>{name}</b> to your datasets",
+      "title": "File added",
+      "savedAs": "Saved to your datasets as \"{name}\"",
+      "open": "Show the dataset in the side panel",
       "analyze": "Analyze this dataset",
       "train": "Train a model",
       "analyzePrompt": "Analyze the dataset \"{name}\" I just uploaded: what columns does it have and which can be the target?",
@@ -1457,7 +1504,8 @@
         "auth": "Your session expired - sign in and click again.",
         "gone": "This card is no longer valid (already handled, expired or the chat was reset). Ask the agent again if needed.",
         "network": "Could not reach the agent - try again.",
-        "server": "The agent reported an error - try again later."
+        "server": "The agent reported an error - try again later.",
+        "staleToken": "This conversation was reloaded on the server - refreshing the card, click again in a moment."
       }
     }
   },

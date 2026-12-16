@@ -3,6 +3,7 @@ Cấu hình nhà cung cấp LLM.
 
 OpenRouter, Google AI Studio, OpenAI, FPT AI và Azure OpenAI đều nói chuẩn
 OpenAI Chat Completions, nên dùng chung một code path (agent_openai.py).
+Ollama tự host đi qua API gốc /api/chat (clients/ollama.py đổi qua lại hai định dạng).
 
 Các provider ngoài Azure chỉ khác nhau base_url + tên biến chứa key. Azure là ngoại lệ:
 xác thực bằng header `api-key`, cần `api-version`, và "model" thực chất là TÊN
@@ -51,7 +52,7 @@ DEFAULT_AZURE_API_VERSION = "2024-10-21"
 @dataclass(frozen=True)
 class ProviderConfig:
     name: str
-    kind: str                       # "openai" | "azure" - quyết định class client
+    kind: str                       # "openai" | "azure" | "ollama" - quyết định class client
     api_key: str
     model: str                      # với azure: TÊN DEPLOYMENT, không phải tên model
     base_url: str | None = None     # provider chuẩn OpenAI
@@ -97,6 +98,16 @@ _PROVIDERS = {
         "base_url_env": "FPT_BASE_URL",
         "key_env": ("FPT_API_KEY",),
         # Danh mục model FPT thay đổi theo gói, không đoán - đặt LLM_MODEL.
+        "default_model": None,
+    },
+    # Ollama tự host, gọi API gốc /api/chat (xem clients/ollama.py). Bắt buộc OLLAMA_BASE_URL và LLM_MODEL (tên model
+    # đúng như `ollama list` / /api/tags). Key tuỳ chọn: chỉ cần khi proxy trước Ollama đòi Bearer token.
+    "ollama": {
+        "kind": "ollama",
+        "base_url": None,
+        "base_url_env": "OLLAMA_BASE_URL",
+        "key_env": ("OLLAMA_API_KEY",),
+        "key_optional": True,
         "default_model": None,
     },
 }
@@ -193,6 +204,9 @@ def resolve(provider: str | None = None, model: str | None = None) -> ProviderCo
     spec = _PROVIDERS[name]
 
     api_key = _first_env(*spec["key_env"])
+    if not api_key and spec.get("key_optional"):
+        # SDK openai không nhận key rỗng; Ollama không kiểm key nên gửi giá trị giả.
+        api_key = "ollama"
     if not api_key:
         raise RuntimeError(
             f"Chưa có API key cho provider {name!r}. "
@@ -200,6 +214,23 @@ def resolve(provider: str | None = None, model: str | None = None) -> ProviderCo
         )
 
     resolved_model = model or settings.AGENT.LLM_MODEL or spec["default_model"]
+
+    if spec["kind"] == "ollama":
+        base_url = os.getenv(spec["base_url_env"]) or ""
+        if not base_url.strip():
+            raise RuntimeError(
+                "Provider 'ollama' cần OLLAMA_BASE_URL - địa chỉ server Ollama, vd https://llm.example.org "
+                "(có hay không /api ở cuối đều được)."
+            )
+        if not resolved_model:
+            raise RuntimeError(
+                "Provider 'ollama' cần LLM_MODEL - tên model đúng như trên server Ollama (vd mimo-v2.6)."
+            )
+        from src.modules.agent.clients.ollama import native_base_url
+
+        return ProviderConfig(
+            name=name, kind="ollama", api_key=api_key, model=resolved_model, base_url=native_base_url(base_url),
+        )
 
     if spec["kind"] != "azure":
         if not resolved_model:
@@ -278,6 +309,17 @@ def build_client(config: ProviderConfig, max_retries: int = 0):
         from langfuse.openai import AzureOpenAI, OpenAI
     else:
         from openai import AzureOpenAI, OpenAI
+
+    if config.kind == "ollama":
+        from src.modules.agent.clients.ollama import OllamaClient
+
+        # client openai chỉ làm tầng HTTP (lỗi, timeout, che bí mật) cho /api/chat - xem clients/ollama.py.
+        return OllamaClient(_sanitized(OpenAI)(
+            base_url=config.base_url,
+            api_key=config.api_key,
+            max_retries=max_retries,
+            timeout=llm_timeout(),
+        ))
 
     if config.kind == "azure":
         return _sanitized(AzureOpenAI)(
