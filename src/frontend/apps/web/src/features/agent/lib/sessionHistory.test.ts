@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   attemptHistory,
+  historyRetryDelay,
   prepareHistory,
   sessionFromSearch,
   sessionSwitch,
@@ -254,4 +255,10 @@ test("attemptHistory: lỗi mạng / API mới thử lại; dựng lịch sử h
   assert.equal((await fail(new HistoryUnavailableError())).kind, "retry");
   assert.equal((await fail(new SessionsApiError(401, ""))).kind, "retry");
   assert.equal((await fail(new TypeError("Failed to fetch"))).kind, "retry");
+});
+
+test("historyRetryDelay: lỗi tạm thời thì chờ lâu dần rồi thử lại, quá số lần thì thôi (ô soạn tin không bị khoá mãi)", () => {
+  assert.deepEqual([1, 2, 3, 4].map(historyRetryDelay), [2_000, 4_000, 6_000, 8_000]);
+  assert.equal(historyRetryDelay(5), null);
+  assert.equal(historyRetryDelay(50), null);
 });

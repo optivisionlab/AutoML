@@ -111,6 +111,18 @@ export async function attemptHistory<T>(
   }
 }
 
+// Nạp lịch sử lỗi tạm thời: thử tối đa ngần này lần (chờ 2, 4, 6, 8 giây giữa các lần - khoảng 20 giây).
+const HISTORY_MAX_ATTEMPTS = 5;
+
+/**
+ * Lần nạp lịch sử thứ `failures` vừa lỗi tạm thời (kho lịch sử 503, mạng, 401 lúc token đang làm mới): chờ bao nhiêu
+ * ms rồi thử lại. null: thôi thử - kho lịch sử chết lâu thì không giữ khung chat ở trạng thái tải (ô soạn tin bị khoá)
+ * mãi.
+ */
+export function historyRetryDelay(failures: number): number | null {
+  return failures < HISTORY_MAX_ATTEMPTS ? 2_000 * failures : null;
+}
+
 /** Tham số URL mang phiên đang mở: /agent?s=<session_id>. */
 export const SESSION_PARAM = "s";
 

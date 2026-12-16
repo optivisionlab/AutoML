@@ -1151,6 +1151,7 @@
       "disconnected": "Mất kết nối giữa chừng. Agent vẫn đang xử lý trên server - câu trả lời sẽ hiện ở đây khi xong. Đừng gửi lại yêu cầu huấn luyện.",
       "network": "Không kết nối được tới agent API.",
       "historyUnreadable": "Không hiển thị lại được lịch sử của cuộc trò chuyện này. Agent vẫn nhớ ngữ cảnh - bạn có thể nhắn tiếp.",
+      "historyUnavailable": "Chưa tải được cuộc trò chuyện này vì kho lịch sử đang tạm lỗi. Thử mở lại sau ít phút (chọn ở thanh bên hoặc tải lại trang). Tin nhắn gửi bây giờ sẽ bắt đầu cuộc trò chuyện mới.",
       "budget": "Lượt chat vượt trần token và đã dừng."
     },
     "thread": {
@@ -1210,7 +1211,9 @@
       "sessionRestoredPartial": "Agent chỉ khôi phục được một phần bộ nhớ của cuộc trò chuyện này: vẫn nhớ các câu hỏi và câu trả lời trước, nhưng cấu hình và dataset đang dùng cần kiểm lại."
     },
     "upload": {
-      "added": "Đã thêm <b>{name}</b> vào kho dataset của bạn",
+      "title": "Đã thêm file",
+      "savedAs": "Lưu vào kho dataset với tên \"{name}\"",
+      "open": "Xem dataset ở panel bên phải",
       "analyze": "Phân tích dataset này",
       "train": "Huấn luyện mô hình",
       "analyzePrompt": "Phân tích dataset \"{name}\" vừa tải lên: có những cột gì, cột nào làm biến mục tiêu được?",

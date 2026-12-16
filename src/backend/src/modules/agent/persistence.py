@@ -3,7 +3,8 @@
 mở lại chat cũ sau khi backend khởi động lại - agent tiếp tục với đúng bộ nhớ cũ.
 
 Snapshot là dict thuần JSON. KHÔNG chứa: token đăng nhập, token thẻ gốc (chỉ SHA-256), `sample_rows`
-(Handoff.profiles chỉ lưu danh sách dataset_id; Model Agent tự đọc lại schema khi thiếu).
+(Handoff.profiles chỉ lưu danh sách dataset_id; Model Agent tự đọc lại schema khi thiếu), system prompt của Manager
+(gần nửa dung lượng snapshot; nạp lại luôn dùng prompt của bản đang chạy, không dùng prompt cũ lúc lưu).
 `restore_into` không chạy lượt nào, không gọi LLM / backend, không phát sự kiện.
 """
 
@@ -14,7 +15,12 @@ import datetime
 import json
 import time
 
-SCHEMA_VERSION = 1
+# Local Libraries
+from src.modules.agent.engine.prompts import SYSTEM_PROMPT
+
+# 2: messages không còn system prompt. 1: messages[0] là system prompt lúc lưu - vẫn nạp được, prompt cũ bị bỏ.
+SCHEMA_VERSION = 2
+_READABLE_VERSIONS = (1, SCHEMA_VERSION)
 
 
 def _default(obj):
@@ -43,6 +49,14 @@ def _drop_key(value, key: str):
     return value
 
 
+def _without_system(messages) -> list:
+    """Bỏ các system message ở đầu lịch sử (system prompt của Manager)."""
+    messages = list(messages)
+    while messages and isinstance(messages[0], dict) and messages[0].get("role") == "system":
+        messages.pop(0)
+    return messages
+
+
 def _messages_plain(messages) -> list:
     """messages dạng thuần JSON; kết quả tool (content là chuỗi JSON) bị bỏ mọi khoá `sample_rows` ở mọi độ sâu."""
     out = []
@@ -67,7 +81,7 @@ def snapshot_of(session) -> dict:
         pending_events = list(session.pending_events)
     return {
         "schema_version": SCHEMA_VERSION,
-        "messages": _messages_plain(session.messages),
+        "messages": _messages_plain(_without_system(session.messages)),
         "pending_events": _plain(pending_events),
         "trace_session_id": session.trace_session_id,
         "handoff": {
@@ -85,9 +99,10 @@ def snapshot_of(session) -> dict:
 def restore_into(session, snapshot: dict, now: float | None = None) -> None:
     """
     Đặt lại bộ nhớ của `session` (ChatSession mới) theo snapshot. Raise ValueError nếu schema_version lạ.
+    Lịch sử luôn bắt đầu bằng system prompt HIỆN TẠI (snapshot schema 1 còn prompt cũ: bỏ).
     Thẻ chờ: còn hạn thì token mới, quá hạn thì `expired` (xem PendingActions.restore).
     """
-    if snapshot.get("schema_version") != SCHEMA_VERSION:
+    if snapshot.get("schema_version") not in _READABLE_VERSIONS:
         raise ValueError(f"schema_version không hỗ trợ: {snapshot.get('schema_version')!r}")
     now = time.time() if now is None else now
     team = session.team
@@ -100,7 +115,8 @@ def restore_into(session, snapshot: dict, now: float | None = None) -> None:
     handoff.imported_datasets = copy.deepcopy(handoff_data.get("imported_datasets") or {})
     team._unresolved_creates = copy.deepcopy(snapshot.get("unresolved_creates") or [])
     team.actions.restore(snapshot.get("pending_actions") or [], now, api=session.api)
-    session.messages = copy.deepcopy(snapshot["messages"])
+    turns = copy.deepcopy(_without_system(snapshot["messages"]))
+    session.messages = [{"role": "system", "content": SYSTEM_PROMPT}, *turns]
     with session._pending_lock:
         session.pending_events = list(snapshot.get("pending_events") or [])
     if snapshot.get("trace_session_id"):

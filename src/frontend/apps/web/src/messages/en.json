@@ -1151,6 +1151,7 @@
       "disconnected": "Connection lost midway. The agent is still working on the server - its answer will appear here when it finishes. Do not resend a training request.",
       "network": "Cannot reach the agent API.",
       "historyUnreadable": "Couldn't display this conversation's history. The agent still remembers the context - you can keep chatting.",
+      "historyUnavailable": "Couldn't load this conversation because the history store is temporarily unavailable. Try opening it again in a few minutes (from the sidebar or by reloading the page). A message sent now starts a new conversation.",
       "budget": "This turn exceeded its token budget and was stopped."
     },
     "thread": {
@@ -1210,7 +1211,9 @@
       "sessionRestoredPartial": "The agent could only partly restore its memory of this conversation: it still has the earlier questions and answers, but the configuration and dataset in use need to be checked again."
     },
     "upload": {
-      "added": "Added <b>{name}</b> to your datasets",
+      "title": "File added",
+      "savedAs": "Saved to your datasets as \"{name}\"",
+      "open": "Show the dataset in the side panel",
       "analyze": "Analyze this dataset",
       "train": "Train a model",
       "analyzePrompt": "Analyze the dataset \"{name}\" I just uploaded: what columns does it have and which can be the target?",

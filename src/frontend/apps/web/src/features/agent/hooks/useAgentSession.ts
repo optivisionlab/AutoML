@@ -26,6 +26,7 @@ import { applyActionEvent, hideResolvedActions, reconcileActions, type PendingAc
 import { isStaleAction } from "../lib/chatStorage";
 import {
   attemptHistory,
+  historyRetryDelay,
   prepareHistory,
   sessionFromSearch,
   sessionSwitch,
@@ -53,9 +54,19 @@ export type ActionOutcome = "ok" | "busy" | "auth" | "gone" | "network" | "serve
 /**
  * Lỗi hiển thị cho người dùng: mã để dịch (Agent.errors.*) + chi tiết từ server nếu có.
  * historyUnreadable: tải được lịch sử của phiên nhưng không dựng lại được (sự kiện hỏng) - chỉ hook tạo.
+ * historyUnavailable: thử nạp lịch sử nhiều lần vẫn lỗi tạm thời (kho lịch sử 503, mạng) - chỉ hook tạo.
  */
 export interface AgentError {
-  code: "busy" | "auth" | "server" | "disconnected" | "network" | "noReply" | "maybeReceived" | "historyUnreadable";
+  code:
+    | "busy"
+    | "auth"
+    | "server"
+    | "disconnected"
+    | "network"
+    | "noReply"
+    | "maybeReceived"
+    | "historyUnreadable"
+    | "historyUnavailable";
   detail?: string;
 }
 
@@ -119,8 +130,6 @@ interface OpenTurnState {
 
 const HEALTH_INTERVAL_MS = 60_000;
 const END_EVENTS = new Set(["job_done", "job_failed", "job_watch_timeout"]);
-// Nạp lịch sử lỗi tạm thời (mạng, 503 history_unavailable): thử lại, chờ lâu dần tới mức này.
-const HISTORY_RETRY_MAX_MS = 30_000;
 // Mở phiên: chờ `hello` của kênh sự kiện tối đa ngần này (server còn kiểm token, nạp phiên vào RAM), rồi hiện lịch
 // sử đã tải và mở khoá ô soạn tin - kênh vẫn tiếp tục ở nền.
 const HELLO_WAIT_MS = 10_000;
@@ -653,9 +662,23 @@ export function useAgentSession(
   );
 
   /**
-   * Nạp lịch sử của phiên `target` (màn hình vừa được dọn). Lỗi mạng / API tạm thời thì thử lại, chờ lâu dần; 404 (hoặc
-   * lỗi API không tạm thời) -> phiên không còn; dựng lỗi -> showUnreadableHistory (không thử lại). dropSession (đổi
-   * cuộc trò chuyện) và rời trang huỷ lần nạp: kết quả tới muộn không chạm state.
+   * Thử nạp lịch sử nhiều lần vẫn lỗi tạm thời (kho lịch sử chết lâu): thôi nạp, báo bằng một dòng lỗi và mở khoá ô
+   * soạn tin. KHÔNG nhận phiên (chưa biết seq của nó - mở kênh sự kiện với after = 0 sẽ phát lại sự kiện cũ như mới):
+   * tin gửi bây giờ mở cuộc trò chuyện mới; mở lại phiên này (thanh bên, tải lại trang) thì nạp lại từ đầu.
+   */
+  const showHistoryUnavailable = useCallback(() => {
+    loadingFor.current = null;
+    loadController.current = null;
+    push({ kind: "error", error: { code: "historyUnavailable" } });
+    setHistoryLoading(false);
+    setHistoryRetrying(false);
+  }, [push]);
+
+  /**
+   * Nạp lịch sử của phiên `target` (màn hình vừa được dọn). Lỗi mạng / API tạm thời thì thử lại, chờ lâu dần, quá số
+   * lần thì showHistoryUnavailable; 404 (hoặc lỗi API không tạm thời) -> phiên không còn; dựng lỗi ->
+   * showUnreadableHistory (không thử lại). dropSession (đổi cuộc trò chuyện) và rời trang huỷ lần nạp: kết quả tới muộn
+   * không chạm state.
    */
   const loadHistory = useCallback(
     (target: string) => {
@@ -675,14 +698,16 @@ export function useAgentSession(
           if (result.kind === "ok") return applyHistory(target, result.value, result.events);
           if (result.kind === "broken") return showUnreadableHistory(target, result.events, result.lastSeq, result.error);
           if (result.kind === "missing") return markSessionMissing(at);
-          // Mạng, 503 history_unavailable, 401 (token đang được làm mới): thử lại, chờ lâu dần.
+          // Mạng, 503 history_unavailable, 401 (token đang được làm mới): thử lại, chờ lâu dần - có giới hạn.
+          const delay = historyRetryDelay(failures);
+          if (delay === null) return showHistoryUnavailable();
           setHistoryRetrying(true);
-          await sleep(Math.min(HISTORY_RETRY_MAX_MS, 2_000 * failures), controller.signal);
+          await sleep(delay, controller.signal);
           if (controller.signal.aborted) return;
         }
       })();
     },
-    [applyHistory, markSessionMissing, showUnreadableHistory],
+    [applyHistory, markSessionMissing, showHistoryUnavailable, showUnreadableHistory],
   );
 
   /** Dọn màn hình rồi mở phiên `target` (null: màn hình chào). Không ghi URL. */

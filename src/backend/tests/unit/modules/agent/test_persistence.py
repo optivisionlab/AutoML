@@ -9,6 +9,7 @@ import pytest
 from src.modules.agent import persistence
 from src.modules.agent.engine.actions import ActionError
 from src.modules.agent.engine.chat import ChatSession
+from src.modules.agent.engine.prompts import SYSTEM_PROMPT
 
 from .test_agent import Backend, response, session, no_tracing, fast_llm_retries, train  # noqa: F401
 
@@ -105,6 +106,42 @@ def test_restore_expires_overdue_cards(session, monkeypatch):
         resolved = [c for c in snap["pending_actions"] if c["status"] != "pending"]
         for item in resolved:
             assert other.team.actions.get(item["action_id"]).status == item["status"]
+    finally:
+        other.close()
+
+
+def test_snapshot_omits_system_prompt(session, monkeypatch):
+    _busy_session(session, monkeypatch)
+    snap = persistence.snapshot_of(session)
+    assert all(message.get("role") != "system" for message in snap["messages"])
+    assert SYSTEM_PROMPT not in json.dumps(snap, ensure_ascii=False)
+    assert snap["messages"] == json.loads(json.dumps(session.messages[1:]))
+    assert session.messages[0] == {"role": "system", "content": SYSTEM_PROMPT}   # phiên sống không bị đổi
+
+
+def test_restore_prepends_current_system_prompt(session, monkeypatch):
+    _busy_session(session, monkeypatch)
+    snap = json.loads(json.dumps(persistence.snapshot_of(session)))
+    other = _fresh()
+    try:
+        persistence.restore_into(other, snap)
+        assert other.messages[0] == {"role": "system", "content": SYSTEM_PROMPT}
+        assert other.messages[1:] == snap["messages"]
+    finally:
+        other.close()
+
+
+def test_restore_old_snapshot_replaces_stale_system_prompt(session, monkeypatch):
+    """Snapshot schema 1 (đã lưu kèm system prompt): prompt cũ bị bỏ, phiên chạy với prompt hiện tại."""
+    _busy_session(session, monkeypatch)
+    snap = json.loads(json.dumps(persistence.snapshot_of(session)))
+    turns = snap["messages"]
+    snap["schema_version"] = 1
+    snap["messages"] = [{"role": "system", "content": "PROMPT CŨ của bản deploy trước"}, *turns]
+    other = _fresh()
+    try:
+        persistence.restore_into(other, snap)
+        assert other.messages == [{"role": "system", "content": SYSTEM_PROMPT}, *turns]
     finally:
         other.close()
 

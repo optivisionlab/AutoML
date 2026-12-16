@@ -118,8 +118,8 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
     composerRef.current?.focus();
   };
 
-  const openDetails = () => {
-    setTab("job");
+  const openPanel = (next: PanelTab) => {
+    setTab(next);
     setPanelOpen(true);
     // Màn hình nhỏ: panel nằm trong sheet.
     if (window.matchMedia?.("(max-width: 1279px)").matches) setSheetOpen(true);
@@ -166,7 +166,9 @@ function Workspace({ token, expired }: { token: string; expired: boolean }) {
     onActivated: (jobId: string) => agent.setJobActivated(jobId, true),
     onDeactivated: (jobId: string) => agent.setJobActivated(jobId, false),
     onSetAutoActivate: agent.setAutoActivate,
-    onOpenDetails: openDetails,
+    onOpenDetails: () => openPanel("job"),
+    activeDatasetId: agent.activeDataset?.id ?? null,
+    onOpenDataset: () => openPanel("dataset"),
   };
 
   const context = (

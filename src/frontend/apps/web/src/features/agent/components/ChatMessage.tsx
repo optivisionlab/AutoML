@@ -4,13 +4,13 @@ import Image from "next/image";
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { brandAssets } from "@automl/assets/brand";
-import { AlertCircle, AlertTriangle, Check, CheckCircle2, Copy, RotateCcw } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowUpRight, Check, Copy, FileSpreadsheet, RotateCcw } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { isProblemType, type AgentError, type ChatItem } from "../hooks/useAgentSession";
 import { formatSize } from "../lib/agentApi";
 import type { JobView, TurnTrace } from "../lib/eventAdapter";
 import { formatTime } from "../lib/format";
-import { card } from "../lib/ui";
+import { card, pillButton } from "../lib/ui";
 import AgentActivityTimeline from "./AgentActivityTimeline";
 import AgentMarkdown from "./AgentMarkdown";
 import ConfigSummaryCard from "./ConfigSummaryCard";
@@ -26,6 +26,9 @@ export interface JobActions {
   /** Bật/tắt tự kích hoạt khi job đang chạy xong. */
   onSetAutoActivate: (jobId: string, enabled: boolean) => Promise<boolean>;
   onOpenDetails: () => void;
+  /** Dataset đang dùng (tab Dataset của panel hiện nó): thẻ tải lên của dataset này có nút mở tab đó. */
+  activeDatasetId: string | null;
+  onOpenDataset: () => void;
 }
 
 export function AgentAvatar() {
@@ -128,30 +131,63 @@ export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; j
       );
 
     case "upload":
+      // Phía người dùng (bên phải): thẻ "Đã thêm file" + hai gợi ý bước tiếp theo.
       return (
-        <div className="rounded-2xl border border-agent-success/30 bg-agent-success-soft p-3.5 text-agent-success">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
-            <div className="min-w-0 text-sm">
-              <p className="font-semibold">{tUpload.rich("added", { name: item.dataset.name, b: (chunks) => <strong>{chunks}</strong> })}</p>
-              <p className="mt-0.5 truncate text-xs opacity-80">
-                {item.dataset.filename} · {formatSize(item.dataset.size_bytes)} · {tTypes(isProblemType(item.dataset.type) ? item.dataset.type : "classification")}
-              </p>
+        <div className="flex flex-col items-end gap-2">
+          <section
+            aria-label={tUpload("title")}
+            className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-agent-primary/30 bg-automl-surface shadow-sm"
+          >
+            <div className="flex items-start gap-2.5 bg-gradient-to-b from-agent-primary-soft to-automl-surface px-3.5 pb-2.5 pt-3">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-agent-primary/15 text-agent-primary-strong">
+                <Check className="h-3.5 w-3.5" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-agent-primary-strong">{tUpload("title")}</p>
+                <p className="truncate text-xs text-automl-muted-strong">{tUpload("savedAs", { name: item.dataset.name })}</p>
+              </div>
+              {actions.activeDatasetId === item.dataset.id && (
+                <button
+                  type="button"
+                  onClick={actions.onOpenDataset}
+                  aria-label={tUpload("open")}
+                  title={tUpload("open")}
+                  className="agent-focus -mr-1 -mt-0.5 rounded-md p-1 text-agent-primary-strong transition-colors hover:bg-agent-primary/10"
+                >
+                  <ArrowUpRight className="h-4 w-4" aria-hidden />
+                </button>
+              )}
             </div>
-          </div>
-          <div className="mt-2.5 flex flex-wrap gap-2 pl-7">
+            <div className="border-t border-agent-primary/15 p-3">
+              <div className="flex items-center gap-3 rounded-xl border border-automl-line px-3 py-2.5">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-agent-primary-soft text-agent-primary-strong">
+                  <FileSpreadsheet className="h-5 w-5" aria-hidden />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm text-automl-ink" title={item.dataset.filename}>
+                    {item.dataset.filename}
+                  </p>
+                  <p className="truncate text-xs text-automl-muted">
+                    {formatSize(item.dataset.size_bytes)} · {tTypes(isProblemType(item.dataset.type) ? item.dataset.type : "classification")}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+          <div className="flex flex-wrap justify-end gap-2">
             {(["analyze", "train"] as const).map((action) => (
               <button
                 key={action}
                 type="button"
                 onClick={() => onSend(tUpload(`${action}Prompt`, { name: item.dataset.name }))}
                 disabled={busy}
-                className="agent-focus rounded-full bg-automl-surface px-3 py-1 text-xs font-semibold text-agent-success ring-1 ring-agent-success/30 transition-colors hover:bg-automl-surface-muted disabled:opacity-50"
+                className={pillButton}
               >
                 {tUpload(action)}
               </button>
             ))}
           </div>
+          <span className="text-[11px] text-automl-muted">{formatTime(item.at, locale)}</span>
         </div>
       );
 
