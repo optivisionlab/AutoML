@@ -5,6 +5,7 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.sessions import SessionMiddleware
 
 # Local Libraries
 from src.config import settings
@@ -27,6 +28,13 @@ def setup_middlewares(app: FastAPI) -> None:
     """
     Register all global middlewares to the FastAPI app
     """
+    # Required by Authlib OAuth (Google login) to store state across redirects
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.SUPER_SECRET_KEY or settings.JWT.SECRET_KEY,
+        same_site="lax",
+        https_only=settings.REDIRECT_URI.strip().lower().startswith("https://"),
+    )
 
     # Set all CORS enabled origins
     app.add_middleware(

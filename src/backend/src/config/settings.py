@@ -176,6 +176,7 @@ class Settings(CommonSettings):
     # Domain
     FRONTEND_URL: str = "http://localhost:3000"
     REDIRECT_URI: str = "http://localhost:9996"
+    SUPER_SECRET_KEY: str = Field(default="secret-key", validation_alias="SUPER_SECRET_KEY")
 
     # Database Settings
     MONGODB: MongoDB = Field(default_factory=MongoDB)
