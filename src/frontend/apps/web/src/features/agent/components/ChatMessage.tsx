@@ -4,13 +4,38 @@ import Image from "next/image";
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { brandAssets } from "@automl/assets/brand";
-import { AlertCircle, AlertTriangle, ArrowUpRight, Check, Copy, FileSpreadsheet, RotateCcw } from "lucide-react";
-import { cn } from "@/shared/lib/utils";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  Copy,
+  FileSpreadsheet,
+  RotateCcw,
+} from "lucide-react";
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentMedia,
+  AttachmentTitle,
+} from "@/shared/components/ui/attachment";
+import { Bubble, BubbleContent } from "@/shared/components/ui/bubble";
+import { Button } from "@/shared/components/ui/button";
+import { Marker, MarkerContent } from "@/shared/components/ui/marker";
+import {
+  Message,
+  MessageAvatar,
+  MessageContent,
+  MessageFooter,
+} from "@/shared/components/ui/message";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/components/ui/tooltip";
 import { isProblemType, type AgentError, type ChatItem } from "../hooks/useAgentSession";
 import { formatSize } from "../lib/agentApi";
 import type { JobView, TurnTrace } from "../lib/eventAdapter";
 import { formatTime } from "../lib/format";
-import { card, pillButton } from "../lib/ui";
 import AgentActivityTimeline from "./AgentActivityTimeline";
 import AgentMarkdown from "./AgentMarkdown";
 import ConfigSummaryCard from "./ConfigSummaryCard";
@@ -33,32 +58,42 @@ export interface JobActions {
 
 export function AgentAvatar() {
   return (
-    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white p-1 shadow-xs ring-1 ring-slate-200/80 dark:bg-white/10 dark:ring-white/15" aria-hidden>
-      <Image src={brandAssets.logoNoText} alt="HAutoML" width={22} height={22} className="h-5 w-5 object-contain" />
-    </div>
+    <MessageAvatar className="border border-border/75 bg-background p-1 shadow-sm" aria-hidden="true">
+      <Image src={brandAssets.logoNoText} alt="HAutoML" width={20} height={20} className="h-5 w-5 object-contain" />
+    </MessageAvatar>
   );
 }
 
-function CopyButton({ text }: { text: string }) {
+function CopyAction({ text }: { text: string }) {
   const t = useTranslations("Agent.thread");
   const [copied, setCopied] = useState(false);
+
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Trình duyệt chặn clipboard.
+    }
+  };
+
   return (
-    <button
-      type="button"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        } catch {
-          // Trình duyệt chặn clipboard.
-        }
-      }}
-      className="agent-focus inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-automl-surface-muted"
-    >
-      {copied ? <Check className="h-3 w-3" aria-hidden /> : <Copy className="h-3 w-3" aria-hidden />}
-      {copied ? t("copied") : t("copy")}
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={onCopy}
+          aria-label={copied ? t("copied") : t("copy")}
+          className="rounded-md text-muted-foreground hover:text-foreground"
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-agent-success" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{copied ? t("copied") : t("copy")}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -89,7 +124,11 @@ export function TraceArtifacts({ trace, jobs, actions }: { trace: TurnTrace; job
 function useErrorText() {
   const t = useTranslations("Agent.errors");
   return (error: AgentError) =>
-    error.code === "server" ? (error.detail ? t("server", { detail: error.detail }) : t("serverNoDetail")) : t(error.code);
+    error.code === "server"
+      ? error.detail
+        ? t("server", { detail: error.detail })
+        : t("serverNoDetail")
+      : t(error.code);
 }
 
 export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; jobs: Record<string, JobView>; actions: JobActions }) {
@@ -104,148 +143,179 @@ export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; j
   switch (item.kind) {
     case "user":
       return (
-        <div className="flex flex-col items-end gap-1">
-          <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-agent-primary px-4 py-2.5 text-[14.5px] text-agent-primary-fg shadow-sm">
-            <span className="sr-only">{t("you")}: </span>
-            {item.text}
-          </div>
-          <span className="text-[11px] text-automl-muted">{formatTime(item.at, locale)}</span>
-        </div>
+        <Message align="end" className="group/user-turn">
+          <MessageContent className="gap-1">
+            <Bubble align="end" variant="muted">
+              <BubbleContent className="border-border/60 whitespace-pre-wrap">
+                <span className="sr-only">{t("you")}: </span>
+                {item.text}
+              </BubbleContent>
+            </Bubble>
+            <MessageFooter className="gap-1 pr-1 text-[11px] opacity-80">
+              <span className="opacity-0 transition-opacity group-focus-within/user-turn:opacity-100 group-hover/user-turn:opacity-100">
+                <CopyAction text={item.text} />
+              </span>
+              <span className="tabular-nums">{formatTime(item.at, locale)}</span>
+            </MessageFooter>
+          </MessageContent>
+        </Message>
       );
 
     case "agent":
       return (
-        <article className="flex gap-3">
+        <Message align="start" className="group/agent-turn">
           <AgentAvatar />
-          <div className="min-w-0 flex-1 space-y-2.5">
-            <p className="text-xs font-semibold text-automl-muted-strong">{t("agentName")}</p>
+          <MessageContent className="gap-2.5 pt-0.5">
             <AgentActivityTimeline trace={item.trace} />
             <AgentMarkdown text={item.text} />
             <TraceArtifacts trace={item.trace} jobs={jobs} actions={actions} />
-            <div className="flex items-center gap-2 text-[11px] text-automl-muted">
-              <span>{formatTime(item.at, locale)}</span>
-              <CopyButton text={item.text} />
-            </div>
-          </div>
-        </article>
+            <MessageFooter className="gap-1.5 pt-0.5 text-[11px]">
+              <CopyAction text={item.text} />
+              <span className="tabular-nums text-muted-foreground/80">{formatTime(item.at, locale)}</span>
+            </MessageFooter>
+          </MessageContent>
+        </Message>
       );
 
     case "upload":
-      // Phía người dùng (bên phải): thẻ "Đã thêm file" + hai gợi ý bước tiếp theo.
       return (
-        <div className="flex flex-col items-end gap-2">
-          <section
-            aria-label={tUpload("title")}
-            className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-agent-primary/30 bg-automl-surface shadow-sm"
-          >
-            <div className="flex items-start gap-2.5 bg-gradient-to-b from-agent-primary-soft to-automl-surface px-3.5 pb-2.5 pt-3">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-agent-primary/15 text-agent-primary-strong">
-                <Check className="h-3.5 w-3.5" aria-hidden />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-agent-primary-strong">{tUpload("title")}</p>
-                <p className="truncate text-xs text-automl-muted-strong">{tUpload("savedAs", { name: item.dataset.name })}</p>
-              </div>
-              {actions.activeDatasetId === item.dataset.id && (
-                <button
-                  type="button"
-                  onClick={actions.onOpenDataset}
-                  aria-label={tUpload("open")}
-                  title={tUpload("open")}
-                  className="agent-focus -mr-1 -mt-0.5 rounded-md p-1 text-agent-primary-strong transition-colors hover:bg-agent-primary/10"
-                >
-                  <ArrowUpRight className="h-4 w-4" aria-hidden />
-                </button>
-              )}
-            </div>
-            <div className="border-t border-agent-primary/15 p-3">
-              <div className="flex items-center gap-3 rounded-xl border border-automl-line px-3 py-2.5">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-agent-primary-soft text-agent-primary-strong">
-                  <FileSpreadsheet className="h-5 w-5" aria-hidden />
+        <Message align="end">
+          <MessageContent className="gap-2">
+            <section
+              aria-label={tUpload("title")}
+              className="w-full max-w-[400px] overflow-hidden rounded-2xl border border-agent-primary/25 bg-card shadow-sm"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-agent-primary-soft/50 px-3.5 py-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-agent-primary-strong">
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{tUpload("title")}</span>
                 </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-automl-ink" title={item.dataset.filename}>
-                    {item.dataset.filename}
-                  </p>
-                  <p className="truncate text-xs text-automl-muted">
-                    {formatSize(item.dataset.size_bytes)} · {tTypes(isProblemType(item.dataset.type) ? item.dataset.type : "classification")}
-                  </p>
-                </div>
+                <span className="truncate text-[11px] text-muted-foreground">
+                  {tUpload("savedAs", { name: item.dataset.name })}
+                </span>
               </div>
+              <div className="p-2.5">
+                <Attachment size="sm" className="w-full border-border/60 bg-background/80">
+                  <AttachmentMedia className="bg-agent-primary-soft text-agent-primary-strong">
+                    <FileSpreadsheet aria-hidden />
+                  </AttachmentMedia>
+                  <AttachmentContent>
+                    <AttachmentTitle title={item.dataset.filename}>{item.dataset.filename}</AttachmentTitle>
+                    <AttachmentDescription>
+                      {formatSize(item.dataset.size_bytes)} ·{" "}
+                      {tTypes(isProblemType(item.dataset.type) ? item.dataset.type : "classification")}
+                    </AttachmentDescription>
+                  </AttachmentContent>
+                  {actions.activeDatasetId === item.dataset.id && (
+                    <AttachmentActions>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <AttachmentAction
+                            onClick={actions.onOpenDataset}
+                            aria-label={tUpload("open")}
+                            className="text-agent-primary-strong hover:bg-agent-primary-soft"
+                          >
+                            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                          </AttachmentAction>
+                        </TooltipTrigger>
+                        <TooltipContent side="left">{tUpload("open")}</TooltipContent>
+                      </Tooltip>
+                    </AttachmentActions>
+                  )}
+                </Attachment>
+              </div>
+            </section>
+
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {(["analyze", "train"] as const).map((action) => (
+                <Button
+                  key={action}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onSend(tUpload(`${action}Prompt`, { name: item.dataset.name }))}
+                  disabled={busy}
+                  className="h-7 rounded-full border-border/80 bg-background px-3 text-xs font-medium hover:border-agent-primary/40 hover:text-agent-primary-strong"
+                >
+                  {tUpload(action)}
+                </Button>
+              ))}
             </div>
-          </section>
-          <div className="flex flex-wrap justify-end gap-2">
-            {(["analyze", "train"] as const).map((action) => (
-              <button
-                key={action}
-                type="button"
-                onClick={() => onSend(tUpload(`${action}Prompt`, { name: item.dataset.name }))}
-                disabled={busy}
-                className={pillButton}
-              >
-                {tUpload(action)}
-              </button>
-            ))}
-          </div>
-          <span className="text-[11px] text-automl-muted">{formatTime(item.at, locale)}</span>
-        </div>
+            <MessageFooter className="pr-1 text-[11px]">
+              <span className="tabular-nums">{formatTime(item.at, locale)}</span>
+            </MessageFooter>
+          </MessageContent>
+        </Message>
       );
 
     case "error":
       return (
-        <div className="space-y-2.5">
-          {item.trace && <AgentActivityTimeline trace={item.trace} />}
-          {/* Config / job đã tạo trước khi lỗi vẫn phải thấy được - job đó đang chạy thật. */}
-          {item.trace && <TraceArtifacts trace={item.trace} jobs={jobs} actions={actions} />}
-          <div role="alert" className="flex items-start gap-2.5 rounded-2xl border border-agent-error/30 bg-agent-error-soft p-3.5 text-sm text-agent-error">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <div className="min-w-0 flex-1">
-              <p className="break-words">{errorText(item.error)}</p>
-              {/* Lượt đã tạo job thì không cho gửi lại (sẽ chạy job trùng) - nói rõ job vẫn chạy. */}
-              {!!item.trace?.jobIds.length && <p className="mt-1 break-words text-xs">{t("jobAlreadyRunning")}</p>}
-              {item.retryText && (
-                <button
-                  type="button"
-                  onClick={() => onSend(item.retryText!)}
-                  disabled={busy}
-                  className="agent-focus mt-2 inline-flex items-center gap-1 rounded-full bg-automl-surface px-3 py-1 text-xs font-semibold text-agent-error ring-1 ring-agent-error/30 hover:bg-automl-surface-muted disabled:opacity-50"
-                >
-                  <RotateCcw className="h-3 w-3" aria-hidden /> {t("retry")}
-                </button>
-              )}
+        <Message align="start">
+          <AgentAvatar />
+          <MessageContent className="gap-2.5 pt-0.5">
+            {item.trace && <AgentActivityTimeline trace={item.trace} />}
+            {item.trace && <TraceArtifacts trace={item.trace} jobs={jobs} actions={actions} />}
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-2xl border border-agent-error/25 bg-agent-error-soft/80 px-3.5 py-3 text-sm text-agent-error"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="break-words text-[13.5px] leading-relaxed">{errorText(item.error)}</p>
+                {!!item.trace?.jobIds.length && (
+                  <p className="break-words text-xs opacity-90">{t("jobAlreadyRunning")}</p>
+                )}
+                {item.retryText && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onSend(item.retryText!)}
+                    disabled={busy}
+                    className="h-7 rounded-full border-agent-error/30 bg-background px-3 text-xs font-semibold text-agent-error hover:bg-agent-error-soft hover:text-agent-error"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden />
+                    {t("retry")}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        </div>
+          </MessageContent>
+        </Message>
       );
 
     case "job": {
       const job = jobs[item.jobId];
       return job ? (
-        <TrainingJobCard
-          job={job}
-          busy={busy}
-          onAsk={onSend}
-          onRefreshed={actions.onRefreshed}
-          onActivated={actions.onActivated}
-          onDeactivated={actions.onDeactivated}
-          onSetAutoActivate={actions.onSetAutoActivate}
-        />
+        <div className="sm:pl-11">
+          <TrainingJobCard
+            job={job}
+            busy={busy}
+            onAsk={onSend}
+            onRefreshed={actions.onRefreshed}
+            onActivated={actions.onActivated}
+            onDeactivated={actions.onDeactivated}
+            onSetAutoActivate={actions.onSetAutoActivate}
+          />
+        </div>
       ) : null;
     }
 
     case "notice":
       if (item.code === "sessionReset") {
-        // Vạch ngăn: phía trên là phần agent đã quên (/agent/reset).
         return (
-          <div role="note" className="flex items-center gap-3 text-xs font-medium text-automl-muted">
-            <span className="h-px flex-1 bg-automl-line" aria-hidden />
-            <p className="max-w-[75%] break-words text-center">{tNotice(item.code)}</p>
-            <span className="h-px flex-1 bg-automl-line" aria-hidden />
-          </div>
+          <Marker variant="separator" role="note" className="my-1">
+            <MarkerContent className="text-[11.5px] font-medium text-muted-foreground">
+              {tNotice(item.code)}
+            </MarkerContent>
+          </Marker>
         );
       }
       return (
-        <div role="status" className={cn(card, "flex items-start gap-2 bg-agent-warning-soft p-3.5 text-sm text-agent-warning")}>
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-2xl border border-agent-warning/25 bg-agent-warning-soft/80 px-3.5 py-3 text-xs leading-relaxed text-agent-warning"
+        >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <p className="break-words">{tNotice(item.code)}</p>
         </div>
