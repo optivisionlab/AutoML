@@ -2,43 +2,47 @@
 
 import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { AlertTriangle, Check, ChevronDown, Copy, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Copy, ShieldAlert, ShieldCheck, ShieldQuestion, Terminal } from "lucide-react";
+import { Button } from "@/shared/components/ui/button";
 import { cn } from "@/shared/lib/utils";
 import { isProblemType } from "../hooks/useAgentSession";
 import { groupConfigErrors, type ConfigField, type ConfigView } from "../lib/eventAdapter";
 import { formatDuration, shortId } from "../lib/format";
-import { card, ghostButton } from "../lib/ui";
+import { card } from "../lib/ui";
 
 export function ValidationBadge({ valid }: { valid: boolean | null }) {
   const t = useTranslations("Agent.config");
   const [Icon, text, tone] =
     valid === true
-      ? [ShieldCheck, t("verified"), "bg-agent-success-soft text-agent-success"]
+      ? [ShieldCheck, t("verified"), "border-agent-success/25 bg-agent-success-soft text-agent-success"]
       : valid === false
-        ? [ShieldAlert, t("invalid"), "bg-agent-error-soft text-agent-error"]
-        : [ShieldQuestion, t("unchecked"), "bg-automl-surface-muted text-automl-muted-strong"];
+        ? [ShieldAlert, t("invalid"), "border-agent-error/25 bg-agent-error-soft text-agent-error"]
+        : [ShieldQuestion, t("unchecked"), "border-border/70 bg-muted text-muted-foreground"];
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold", tone)}>
-      <Icon className="h-3.5 w-3.5" aria-hidden /> {text}
+    <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold", tone)}>
+      <Icon className="h-3 w-3" aria-hidden /> {text}
     </span>
   );
 }
 
 function Field({ label, value, errors }: { label: string; value: ReactNode; errors?: string[] }) {
   return (
-    <div className="min-w-0">
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-automl-muted">{label}</dt>
-      <dd className={cn("mt-0.5 truncate text-[13px] font-semibold", errors?.length ? "text-agent-error" : "text-automl-ink")}>{value}</dd>
+    <div className="min-w-0 rounded-xl bg-muted/45 px-2.5 py-2">
+      <dt className="text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">{label}</dt>
+      <dd className={cn("mt-0.5 truncate text-xs font-semibold", errors?.length ? "text-agent-error" : "text-foreground")}>
+        {value}
+      </dd>
       {errors?.map((error, i) => (
-        <dd key={i} className="mt-0.5 break-words text-[11px] text-agent-error">{error}</dd>
+        <dd key={i} className="mt-0.5 break-words text-[11px] text-agent-error">
+          {error}
+        </dd>
       ))}
     </div>
   );
 }
 
 /**
- * Cấu hình AutoML. Chỉ đọc: agent gửi job ngay sau khi kiểm định qua, không
- * có API sửa rồi chạy lại.
+ * Cấu hình AutoML. Chỉ đọc: agent gửi job ngay sau khi kiểm định qua.
  */
 export default function ConfigSummaryCard({ view }: { view: ConfigView }) {
   const t = useTranslations("Agent.config");
@@ -57,7 +61,7 @@ export default function ConfigSummaryCard({ view }: { view: ConfigView }) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Trình duyệt chặn clipboard: không có gì để làm.
+      // Trình duyệt chặn clipboard.
     }
   };
 
@@ -66,23 +70,26 @@ export default function ConfigSummaryCard({ view }: { view: ConfigView }) {
   return (
     <section className={cn(card, "p-3.5")}>
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[13px] font-bold text-automl-ink">
+        <p className="text-[13px] font-semibold text-foreground">
           {t("title")}
-          {view.configId && <span className="ml-1.5 font-mono text-[11px] font-normal text-automl-muted">{view.configId}</span>}
+          {view.configId && (
+            <span className="ml-1.5 font-mono text-[11px] font-normal text-muted-foreground">{view.configId}</span>
+          )}
         </p>
         <ValidationBadge valid={view.valid} />
       </header>
 
-      {/* Config không hợp lệ thì backend không trả config - chỉ có lỗi, nhóm theo trường. */}
       {!config && groups.length > 0 && (
-        <div className="mt-2.5 rounded-xl bg-agent-error-soft px-3 py-2 text-xs text-agent-error">
+        <div className="mt-2.5 rounded-xl border border-agent-error/25 bg-agent-error-soft px-3 py-2 text-xs text-agent-error">
           <p className="font-semibold">{t("errorsTitle")}</p>
           <dl className="mt-1 space-y-1">
             {groups.map(([field, errors]) => (
               <div key={field}>
                 <dt className="font-semibold">{t(`fields.${field}`)}</dt>
                 {errors.map((error, i) => (
-                  <dd key={i} className="break-words">{error}</dd>
+                  <dd key={i} className="break-words">
+                    {error}
+                  </dd>
                 ))}
               </div>
             ))}
@@ -90,15 +97,16 @@ export default function ConfigSummaryCard({ view }: { view: ConfigView }) {
         </div>
       )}
 
-      {/* Cảnh báo của validate_config.py: config vẫn hợp lệ nhưng người dùng nên biết (vd time_series). */}
       {!!view.warnings?.length && (
-        <div className="mt-2.5 rounded-xl bg-agent-warning-soft px-3 py-2 text-xs text-agent-warning">
+        <div className="mt-2.5 rounded-xl border border-agent-warning/25 bg-agent-warning-soft px-3 py-2 text-xs text-agent-warning">
           <p className="flex items-center gap-1 font-semibold">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden /> {t("warningsTitle")}
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
             {view.warnings.map((warning, i) => (
-              <li key={i} className="break-words">{warning}</li>
+              <li key={i} className="break-words">
+                {warning}
+              </li>
             ))}
           </ul>
         </div>
@@ -106,7 +114,7 @@ export default function ConfigSummaryCard({ view }: { view: ConfigView }) {
 
       {config && (
         <>
-          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+          <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Field
               label={t("problemType")}
               value={isProblemType(problemType) ? tTypes(problemType) : problemType ?? "—"}
@@ -126,23 +134,44 @@ export default function ConfigSummaryCard({ view }: { view: ConfigView }) {
               errors={byField.get("max_time")}
             />
           </dl>
-          {view.datasetId && <p className="mt-2 font-mono text-[11px] text-automl-muted">dataset #{shortId(view.datasetId, 10)}</p>}
+          {view.datasetId && (
+            <p className="mt-2 font-mono text-[11px] text-muted-foreground">dataset #{shortId(view.datasetId, 10)}</p>
+          )}
 
           <div className="mt-2.5 flex items-center gap-1">
-            <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={ghostButton}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setOpen((v) => !v)}
+              aria-expanded={open}
+              className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
               {t("details")}
               <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", open && "rotate-180")} aria-hidden />
-            </button>
-            <button type="button" onClick={copy} className={ghostButton}>
-              {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={copy}
+              className="h-7 rounded-lg px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-agent-success" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
               {copied ? t("copied") : t("copy")}
-            </button>
+            </Button>
           </div>
           {open && (
-            // JSON.stringify + text node: React tự escape, không render HTML.
-            <pre className="mt-2 max-h-64 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[11.5px] leading-relaxed text-slate-100">
-              {JSON.stringify(config, null, 2)}
-            </pre>
+            <div className="mt-2 overflow-hidden rounded-xl border border-slate-800/80 bg-slate-950 text-slate-100">
+              <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-3 py-1 text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1.5 font-mono uppercase">
+                  <Terminal className="h-3 w-3 opacity-70" aria-hidden /> json
+                </span>
+              </div>
+              <pre className="max-h-64 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-slate-100 scrollbar-thin">
+                {JSON.stringify(config, null, 2)}
+              </pre>
+            </div>
           )}
         </>
       )}

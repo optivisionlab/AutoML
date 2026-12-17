@@ -2527,9 +2527,64 @@
   100% { transform: translateX(300%); }
 }
 
+/* shadcn AI shimmer sweep for live trace & status labels */
+@keyframes shadcn-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
 @layer components {
   /* Focus ring rõ ràng cho mọi control của trang Agent. */
   .agent-focus {
-    @apply outline-none focus-visible:ring-2 focus-visible:ring-agent-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-automl-surface;
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-agent-primary/60 focus-visible:ring-offset-2 focus-visible:ring-offset-automl-surface;
+  }
+
+  .shimmer {
+    color: transparent;
+    background-image: linear-gradient(
+      110deg,
+      hsl(var(--muted-foreground)) 35%,
+      hsl(var(--foreground)) 50%,
+      hsl(var(--muted-foreground)) 65%
+    );
+    background-size: 250% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: shadcn-shimmer 2s linear infinite;
+  }
+
+  .shimmer-primary {
+    color: transparent;
+    background-image: linear-gradient(
+      110deg,
+      hsl(var(--agent-primary-strong) / 0.65) 35%,
+      hsl(var(--agent-primary)) 50%,
+      hsl(var(--agent-primary-strong) / 0.65) 65%
+    );
+    background-size: 250% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: shadcn-shimmer 2s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .shimmer,
+    .shimmer-primary {
+      animation: none;
+      background-image: none;
+      color: inherit;
+    }
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
   }
 }
