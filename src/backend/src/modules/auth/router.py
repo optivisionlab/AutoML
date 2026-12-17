@@ -108,15 +108,14 @@ oauth.register(
     client_kwargs={'scope': 'openid email profile'}
 )
 
-@router.post("/google")
+@router.api_route("/google", methods=["GET", "POST"])
 async def google_login(request: Request):
-    redirect_uri = f"{settings.REDIRECT_URI}/api/v1/auth/google/callback"
+    redirect_uri = f"{settings.REDIRECT_URI.rstrip('/')}/api/v1/auth/google/callback"
     return await oauth.google.authorize_redirect(request, redirect_uri)
 
 @router.get('/google/callback')
 async def google_callback(
     request: Request,
-    response: Response,
     service: AuthService = Depends(get_auth_service)
 ):
     token = await oauth.google.authorize_access_token(request)
@@ -131,12 +130,12 @@ async def google_callback(
 
     tokens = await service.process_google_login(user_info)
 
-    frontend_url = settings.FRONTEND_URL
+    frontend_url = settings.FRONTEND_URL.rstrip("/")
     redirect_url = f"{frontend_url}/google?access_token={tokens.access_token}&refresh_token={tokens.refresh_token}&login_success=true"
 
     redirect_response = RedirectResponse(url=redirect_url)
 
-    cookies.refresh_token_cookie.set_token(response, tokens.refresh_token)
+    cookies.refresh_token_cookie.set_token(redirect_response, tokens.refresh_token)
 
     return redirect_response
 

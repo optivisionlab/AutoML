@@ -24,7 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/components/ui/select";
-import { useRegisterUserMutation } from "@/core/api/authApi";
+import { getGoogleLoginUrl, useRegisterUserMutation } from "@/core/api/authApi";
 import { useToast } from "@/shared/hooks/use-toast";
 import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -340,6 +340,9 @@ const RegisterForm = () => {
 
         <Button
           type="button"
+          onClick={() => {
+            window.location.href = getGoogleLoginUrl();
+          }}
           variant="outline"
           className="h-11 w-full rounded-xl border-automl-line bg-automl-surface font-bold text-automl-ink shadow-none hover:bg-automl-surface-muted"
         >
