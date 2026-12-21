@@ -10,6 +10,7 @@ export interface HAutoMLAppSettings {
   deployConfirm: boolean;
   experimental: boolean;
   datasetViewMode: "table" | "grid";
+  disableSeasonalEffects: boolean;
 }
 
 export const HAUTOML_SETTINGS_KEY = "hautoml_app_settings";
@@ -22,6 +23,7 @@ export const DEFAULT_APP_SETTINGS: HAutoMLAppSettings = {
   deployConfirm: true,
   experimental: false,
   datasetViewMode: "table",
+  disableSeasonalEffects: false,
 };
 
 /**

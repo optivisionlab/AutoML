@@ -5,6 +5,7 @@ import ClientSessionProvider from "../pages/api/auth/ClientSessionProvider";
 import { Metadata } from "next";
 import { ThemeProvider } from "@/core/theme/ThemeProvider";
 import AppShell from "@/shared/components/layout/AppShell";
+import { SeasonalEffectLayer } from "@/features/seasonal-effects";
 import { getLocale, getMessages } from "next-intl/server";
 import { LanguageProvider } from "@/core/i18n/LanguageProvider";
 import { AppLocale, defaultLocale, isAppLocale } from "@/core/i18n/config";
@@ -90,6 +91,7 @@ export default async function RootLayout({ children }: IProps) {
           >
             <ClientSessionProvider>
               <Providers>
+                <SeasonalEffectLayer />
                 <AppShell>{children}</AppShell>
               </Providers>
             </ClientSessionProvider>

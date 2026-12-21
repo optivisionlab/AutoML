@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   Info,
   ArrowUpRight,
+  Sparkles,
 } from "lucide-react";
 import { Switch } from "@/shared/components/ui/switch";
 import { Button } from "@/shared/components/ui/button";
@@ -485,6 +486,31 @@ export default function SettingsPage() {
                       </button>
                     );
                   })}
+                </div>
+              </div>
+
+              {/* Personal opt-out for decorative seasonal effects (per-browser only) */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-white/10 dark:bg-slate-900/60">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 dark:bg-sky-950/40 dark:text-sky-400">
+                      <Sparkles className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Ẩn hiệu ứng tuyết rơi trên thiết bị này
+                      </p>
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        Tùy chọn cá nhân cho trình duyệt hiện tại khi bạn muốn giao diện tĩnh, không có hiệu ứng tuyết rơi.
+                      </p>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={settings.disableSeasonalEffects}
+                    onCheckedChange={(checked) =>
+                      updateSettings({ disableSeasonalEffects: checked })
+                    }
+                  />
                 </div>
               </div>
             </div>
