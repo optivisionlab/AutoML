@@ -92,3 +92,9 @@ def test_rows_stay_sparse_and_field_explosions_are_refused():
         source.execute({"kind": "find", "collection": "wide", "projection": {"_id": 0}}, cap=500)
     few = source.execute({"kind": "find", "collection": "wide", "projection": {"_id": 0}}, cap=3)
     assert few.columns == ["f0", "f1", "f2", "f3"] and few.rows[0] == {"f0": 0}
+
+
+def test_mongo_client_without_username_omits_auth_source():
+    # pymongo rejects authSource=None with TypeError when connecting without credentials.
+    with MongoSource(database="lab", host="mongo.example.com", allowed_hosts={"mongo.example.com"}) as src:
+        assert src.database_name == "lab"

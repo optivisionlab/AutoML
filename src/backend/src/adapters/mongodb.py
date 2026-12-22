@@ -85,17 +85,19 @@ class MongoSource:
                 raise SourceAccessError(f"Host MongoDB '{host}' không nằm trong danh sách được phép.")
             from pymongo import MongoClient  # noqa: PLC0415
 
-            client = MongoClient(
-                host=host,
-                port=int(port or 27017),
-                username=username or None,
-                password=password or None,
-                authSource=database if username else None,
-                serverSelectionTimeoutMS=min(self.timeout_ms, 5000),
-                connectTimeoutMS=min(self.timeout_ms, 5000),
-                socketTimeoutMS=self.timeout_ms + 2000,
-                readPreference="secondaryPreferred",
-            )
+            client_kwargs: dict[str, Any] = {
+                "host": host,
+                "port": int(port or 27017),
+                "username": username or None,
+                "password": password or None,
+                "serverSelectionTimeoutMS": min(self.timeout_ms, 5000),
+                "connectTimeoutMS": min(self.timeout_ms, 5000),
+                "socketTimeoutMS": self.timeout_ms + 2000,
+                "readPreference": "secondaryPreferred",
+            }
+            if username:
+                client_kwargs["authSource"] = database
+            client = MongoClient(**client_kwargs)
         self.client = client
         self.db = client[database]
 
