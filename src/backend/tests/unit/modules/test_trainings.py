@@ -447,7 +447,10 @@ class TestPipelineFromJob(unittest.TestCase):
         self.assertEqual(models["Lasso"]["trials"][0]["scores"]["mse"], 0.4)
         self.assertEqual(pipeline["select_best"]["output"], {"best_model": "Ridge", "score_source": None})
         self.assertEqual(pipeline["save_result"]["output"]["object_name"], "u/j/Ridge_1.pkl")
-        self.assertTrue(all(pipeline[key]["status"] == "succeeded" for key in PIPELINE_NODES))
+        self.assertTrue(all(pipeline[key]["status"] == "succeeded" for key in PIPELINE_NODES if key != "explain"))
+        # Jobs trained before explanations existed have no feature importance
+        self.assertEqual(pipeline["explain"]["status"], "skipped")
+        self.assertEqual(pipeline["explain"]["output"], {})
 
     def test_old_engine_job_document(self):
         # Shape written by the previous automl/engine.py: model bytes inline, estimator repr, no Kafka fields
@@ -532,7 +535,83 @@ class TestTrainingPipelineTracking(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(models["LinearRegression"]["holdout_scores"])
         self.assertEqual(models["Lasso"]["status"], "failed")
         self.assertEqual(pipeline["select_best"]["output"], {"best_model": "LinearRegression", "score_source": "cv"})
+        # The stub model was fitted on 1 column, so explaining it fails; the job itself carries on
+        self.assertEqual(pipeline["explain"]["status"], "failed")
+        self.assertIn("Could not compute feature importance", pipeline["explain"]["error"]["message"])
+        self.assertEqual(pipeline["status"], "running")
         on_progress.assert_awaited()
+
+    @patch("src.modules.trainings.service.RayManager.get_driver")
+    @patch("src.modules.trainings.service.TrainingService._dispatch_and_collect_tasks")
+    async def test_train_automl_pipeline_explains_best_model(self, mock_dispatch, mock_driver):
+        from src.modules.models.service import ModelService
+
+        def fit_on_transformed_data(**kwargs):
+            X_train, y_train = pickle.loads(kwargs["train_bytes"])
+            model = DecisionTreeClassifier(max_depth=2, random_state=0).fit(X_train, y_train)
+            return [{
+                "model_name": "DecisionTreeClassifier",
+                "scores": {"accuracy": 0.95},
+                "best_params": {"max_depth": 2},
+                "model_bytes": ModelService.serialize_model(model),
+                "trials": [{"params": {"max_depth": 2}, "status": "succeeded", "scores": {"accuracy": 0.95}}],
+                "best_trial": 0,
+            }]
+
+        mock_driver.return_value = AsyncMock()
+        mock_dispatch.side_effect = fit_on_transformed_data
+        rng = np.random.default_rng(0)
+        df = pd.DataFrame({
+            "income": rng.normal(size=300),
+            "age": rng.normal(size=300),
+            "city": rng.choice(["hn", "hcm", "dn"], size=300),
+        })
+        df["approved"] = np.where(df["income"] > 0, "1", "0")
+        tracker = PipelineTracker("job", "data", "classification", "grid_search", "accuracy", "approved", None, None)
+
+        with patch("src.modules.trainings.service.search_space.CLASSIFICATION_MODELS", {"DecisionTreeClassifier": [{}]}):
+            result = await TrainingService.train_automl_pipeline(
+                df=df,
+                target_col="approved",
+                metric_sort="accuracy",
+                problem_type="classification",
+                tracker=tracker,
+            )
+
+        node = tracker.to_dict()["explain"]
+        self.assertEqual(node["status"], "succeeded")
+        self.assertEqual(node["depends_on"], ["select_best"])
+        self.assertEqual(node["params"]["data"], "train_sample")
+        self.assertEqual(node["params"]["scoring"], "accuracy")
+        self.assertEqual(node["output"]["model_name"], "DecisionTreeClassifier")
+        features = node["output"]["features"]
+        self.assertEqual({f["name"] for f in features}, {"income", "age", "city"})
+        self.assertEqual(features[0]["name"], "income")
+        self.assertAlmostEqual(sum(f["share"] for f in features), 1.0, places=5)
+        # Feature effects and error analysis are computed on the original columns
+        effects = node["output"]["effects"]
+        self.assertEqual(effects["explained"]["type"], "probability")
+        self.assertEqual(effects["features"][0]["name"], "income")
+        self.assertEqual(effects["features"][0]["trend"], "increasing")
+        errors = node["output"]["errors"]
+        self.assertEqual(errors["source"], "out_of_fold")
+        self.assertEqual(errors["n_rows"], 300)
+        self.assertEqual(errors["confusion"]["labels"], ["0", "1"])
+        self.assertEqual(node["output"]["warnings"], [])
+
+        artifact = pickle.loads(result.best_model_bytes)
+        self.assertEqual(list(artifact["background"].columns), ["income", "age", "city"])
+        self.assertEqual(len(artifact["background"]), 50)
+
+    async def test_time_series_skips_explain(self):
+        tracker = PipelineTracker("job", "data", "time_series", "grid_search", "rmse", "y", None, None)
+
+        await TrainingService._explain_best_model(
+            tracker=tracker, best_estimator=None, model_name="Ridge", preprocessor=None, feature_names=[],
+            train_bytes=b"", test_bytes=None, metric_sort="rmse", problem_type=constants.ProblemType.TIME_SERIES,
+        )
+
+        self.assertEqual(tracker.to_dict()["explain"]["status"], "skipped")
 
     @patch("src.modules.trainings.service.RayManager.get_driver")
     @patch("src.modules.trainings.service.TrainingService._dispatch_and_collect_tasks")

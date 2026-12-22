@@ -14,7 +14,7 @@ from src.core.exceptions import CustomException
 from src.modules.preprocessing import TabularPreprocessor
 from src.modules.inference.registry import InferenceActorRegistry
 from src.modules.inference.service import InferenceService
-from src.modules.inference.schemas import PredictRequest
+from src.modules.inference.schemas import CounterfactualRequest, ExplainRequest, PredictRequest
 
 
 class TestInferenceActorRegistry(unittest.IsolatedAsyncioTestCase):
@@ -616,6 +616,187 @@ class TestInferenceService(unittest.IsolatedAsyncioTestCase):
         )
         dumped = item.model_dump()
         self.assertEqual(dumped["create_at"], now.timestamp())
+
+
+class TestExplainEndpoint(unittest.IsolatedAsyncioTestCase):
+    # Same job, model and preprocessor as the predict tests
+    asyncSetUp = TestInferenceService.asyncSetUp
+
+    def _actor_returning(self, mock_get_actor, payload):
+        mock_actor = MagicMock()
+        mock_actor.explain.remote = AsyncMock(return_value=payload)
+        mock_get_actor.return_value = mock_actor
+        return mock_actor
+
+    @patch("src.modules.inference.registry.InferenceActorRegistry.get_or_create_actor", new_callable=AsyncMock)
+    async def test_explain_success_with_real_contributions(self, mock_get_actor):
+        from src.modules.explanations import explain_records
+
+        records = [{"feature_x": 1.0, "feature_y": 2.0, "category_col": "red"}]
+        background = pd.DataFrame({
+            "feature_x": [1.0, 3.0, 5.0, 7.0],
+            "feature_y": [2.0, 4.0, 6.0, 8.0],
+            "category_col": ["red", "blue", "red", "blue"],
+        })
+        payload = explain_records(self.model, self.preprocessor, "classification", background, records, n_samples=16, top_k=2)
+        mock_actor = self._actor_returning(mock_get_actor, payload)
+        self.mock_jobs.find_one.return_value = self.mock_job_doc
+
+        res = await self.service.explain(
+            current_user=self.current_user,
+            job_id=self.job_id,
+            request=ExplainRequest(data=records, n_samples=16, top_k=2),
+        )
+
+        mock_actor.explain.remote.assert_called_once_with(records, 16, 2)
+        self.assertEqual(res.model_name, "RandomForestClassifier")
+        self.assertEqual(res.explained_output.type, "probability")
+        self.assertEqual(res.n_samples, 16)
+        item = res.items[0]
+        self.assertIn(item.prediction, ["ClassA", "ClassB"])
+        self.assertEqual(len(item.contributions), 2)
+        total = item.base_value + sum(c.contribution for c in item.contributions) + item.other_features
+        self.assertAlmostEqual(total, item.output_value, places=4)
+
+    async def test_explain_when_inactive_raises_forbidden(self):
+        inactive_job = dict(self.mock_job_doc, activate=0)
+        self.mock_jobs.find_one.return_value = inactive_job
+
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.explain(
+                current_user=self.current_user,
+                job_id=self.job_id,
+                request=ExplainRequest(data=[{"feature_x": 1.0, "feature_y": 2.0, "category_col": "red"}]),
+            )
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    async def test_explain_time_series_raises_bad_request(self):
+        ts_job = dict(self.mock_job_doc, config={"problem_type": "time_series", "list_feature": ["date"]})
+        self.mock_jobs.find_one.return_value = ts_job
+
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.explain(
+                current_user=self.current_user,
+                job_id=self.job_id,
+                request=ExplainRequest(data=[{"date": "2026-01-01"}]),
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    async def test_explain_missing_columns_raises_bad_request(self):
+        self.mock_jobs.find_one.return_value = self.mock_job_doc
+
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.explain(
+                current_user=self.current_user,
+                job_id=self.job_id,
+                request=ExplainRequest(data=[{"feature_x": 1.0}]),
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    @patch("src.modules.inference.registry.InferenceActorRegistry.get_or_create_actor", new_callable=AsyncMock)
+    async def test_explain_old_model_raises_bad_request(self, mock_get_actor):
+        self._actor_returning(mock_get_actor, {"unavailable": "Retrain it to enable explanations."})
+        self.mock_jobs.find_one.return_value = self.mock_job_doc
+
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.explain(
+                current_user=self.current_user,
+                job_id=self.job_id,
+                request=ExplainRequest(data=[{"feature_x": 1.0, "feature_y": 2.0, "category_col": "red"}]),
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertIn("Retrain", ctx.exception.detail)
+
+    def test_explain_request_limits(self):
+        from pydantic import ValidationError
+
+        row = {"feature_x": 1.0}
+        self.assertEqual(ExplainRequest(data=[row]).n_samples, 64)
+        self.assertEqual(ExplainRequest(data=[row]).top_k, 8)
+        with self.assertRaises(ValidationError):
+            ExplainRequest(data=[row] * 21)
+        with self.assertRaises(ValidationError):
+            ExplainRequest(data=[])
+        with self.assertRaises(ValidationError):
+            ExplainRequest(data=[row], n_samples=201)
+
+
+class TestCounterfactualEndpoint(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = TestInferenceService.asyncSetUp
+    ROW = {"feature_x": 1.0, "feature_y": 2.0, "category_col": "red"}
+
+    def _actor_returning(self, mock_get_actor, payload):
+        mock_actor = MagicMock()
+        mock_actor.counterfactual.remote = AsyncMock(return_value=payload)
+        mock_get_actor.return_value = mock_actor
+        return mock_actor
+
+    @patch("src.modules.inference.registry.InferenceActorRegistry.get_or_create_actor", new_callable=AsyncMock)
+    async def test_counterfactual_success_with_real_search(self, mock_get_actor):
+        from src.modules.explanations import counterfactual
+
+        background = pd.DataFrame({
+            "feature_x": [1.0, 3.0, 5.0, 7.0, 9.0, 11.0],
+            "feature_y": [2.0, 4.0, 6.0, 8.0, 10.0, 12.0],
+            "category_col": ["red", "blue", "red", "blue", "red", "blue"],
+        })
+        payload = counterfactual(self.model, self.preprocessor, "classification", background, self.ROW, max_changes=3)
+        mock_actor = self._actor_returning(mock_get_actor, payload)
+        self.mock_jobs.find_one.return_value = self.mock_job_doc
+
+        res = await self.service.counterfactual(
+            current_user=self.current_user,
+            job_id=self.job_id,
+            request=CounterfactualRequest(data=self.ROW, max_changes=3),
+        )
+
+        mock_actor.counterfactual.remote.assert_called_once_with(self.ROW, None, None, None, None, 3)
+        self.assertEqual(res.model_name, "RandomForestClassifier")
+        self.assertEqual(res.target["type"], "class")
+        self.assertIn(res.original.prediction, ["ClassA", "ClassB"])
+        self.assertEqual(res.found, bool(res.counterfactuals))
+        for suggestion in res.counterfactuals:
+            self.assertEqual(suggestion.prediction, res.target["class"])
+            self.assertLessEqual(len(suggestion.changes), 3)
+        dumped = res.model_dump(by_alias=True)
+        for suggestion in dumped["counterfactuals"]:
+            self.assertIn("from", suggestion["changes"][0])
+
+    async def test_counterfactual_when_inactive_raises_forbidden(self):
+        self.mock_jobs.find_one.return_value = dict(self.mock_job_doc, activate=0)
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.counterfactual(
+                current_user=self.current_user, job_id=self.job_id, request=CounterfactualRequest(data=self.ROW),
+            )
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    async def test_counterfactual_missing_columns_raises_bad_request(self):
+        self.mock_jobs.find_one.return_value = self.mock_job_doc
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.counterfactual(
+                current_user=self.current_user, job_id=self.job_id,
+                request=CounterfactualRequest(data={"feature_x": 1.0}),
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    @patch("src.modules.inference.registry.InferenceActorRegistry.get_or_create_actor", new_callable=AsyncMock)
+    async def test_counterfactual_bad_class_raises_bad_request(self, mock_get_actor):
+        self._actor_returning(mock_get_actor, {"unavailable": "Unknown class 'maybe'. Classes: ['ClassA', 'ClassB']"})
+        self.mock_jobs.find_one.return_value = self.mock_job_doc
+        with self.assertRaises(CustomException) as ctx:
+            await self.service.counterfactual(
+                current_user=self.current_user, job_id=self.job_id,
+                request=CounterfactualRequest(data=self.ROW, desired_class="maybe"),
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertIn("Unknown class", ctx.exception.detail)
+
+    def test_counterfactual_request_limits(self):
+        from pydantic import ValidationError
+
+        self.assertEqual(CounterfactualRequest(data=self.ROW).max_changes, 2)
+        with self.assertRaises(ValidationError):
+            CounterfactualRequest(data=self.ROW, max_changes=4)
 
 
 if __name__ == "__main__":

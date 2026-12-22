@@ -14,6 +14,7 @@ from sklearn.base import BaseEstimator
 from src.core import search_space, constants
 from src.shared import minio_service, RayManager
 from src.modules.notifications import NotificationService
+from src.modules.explanations import background_sample, explain_extras, explain_global
 from src.modules.preprocessing import TabularPreprocessor, FittedPreprocessor, CVStrategyConfig, TimeSeriesForecaster
 from src.modules.trainings.tasks import train_single_model_task
 from src.modules.trainings.schemas import (
@@ -316,6 +317,23 @@ class TrainingService:
             await progress()
 
         best_estimator = pickle.loads(best_raw["model_bytes"])
+
+        if tracker:
+            await cls._explain_best_model(
+                tracker=tracker,
+                best_estimator=best_estimator,
+                model_name=best_entry.model_name,
+                preprocessor=preprocessor,
+                feature_names=feature_names,
+                train_bytes=train_bytes,
+                test_bytes=test_bytes,
+                metric_sort=metric_sort,
+                problem_type=problem_type,
+                df=df,
+                target_col=target_col,
+            )
+            await progress()
+
         artifact_bytes = cls._package_serving_artifact(
             best_estimator=best_estimator,
             preprocessor=preprocessor,
@@ -365,7 +383,66 @@ class TrainingService:
             "target_name": target_col,
             "problem_type": problem_type,
         }
+        if problem_type != constants.ProblemType.TIME_SERIES:
+            # Reference rows for explaining single predictions (POST /inference/models/{id}/explain)
+            artifact["background"] = background_sample(df, feature_names, target_col)
         return pickle.dumps(artifact)
+
+    @staticmethod
+    async def _explain_best_model(
+        tracker: PipelineTracker,
+        best_estimator: BaseEstimator,
+        model_name: str,
+        preprocessor: FittedPreprocessor,
+        feature_names: list[str],
+        train_bytes: bytes,
+        test_bytes: bytes | None,
+        metric_sort: str,
+        problem_type: str,
+        df: pd.DataFrame | None = None,
+        target_col: str | None = None,
+    ) -> None:
+        """
+        Fills the pipeline's explain node: feature importance of the selected model, then (when the raw data is given)
+        feature effects and an error analysis. Optional: any failure is recorded on the node and the job carries on;
+        a failure of the extras only adds a warning.
+        """
+        if problem_type == constants.ProblemType.TIME_SERIES:
+            tracker.skip("explain")
+            return
+
+        tracker.start("explain")
+        try:
+            params, output = await asyncio.to_thread(
+                explain_global,
+                model=best_estimator,
+                model_name=model_name,
+                preprocessor=preprocessor,
+                feature_names=feature_names,
+                train_data=pickle.loads(train_bytes),
+                test_data=pickle.loads(test_bytes) if test_bytes is not None else None,
+                metric=metric_sort,
+            )
+            if df is not None and target_col:
+                try:
+                    output.update(await asyncio.to_thread(
+                        explain_extras,
+                        model=best_estimator,
+                        preprocessor=preprocessor,
+                        problem_type=problem_type,
+                        df=df,
+                        feature_names=feature_names,
+                        target_col=target_col,
+                        importance=output.get("features") or [],
+                    ))
+                except Exception as exc:
+                    logger.warning(f"Could not compute effects / errors for '{model_name}': {exc}", exc_info=True)
+                    output.update({"effects": None, "errors": None, "warnings": [f"Could not analyse the model: {exc}"]})
+            tracker.node("explain")["params"] = params
+            tracker.finish("explain", output)
+        except Exception as exc:
+            logger.warning(f"Could not explain model '{model_name}': {exc}", exc_info=True)
+            tracker.fail("explain", f"Could not compute feature importance: {exc}")
 
     async def _load_dataset_df(self, dataset_id: str) -> tuple[pd.DataFrame, str, str]:
         dataset_doc = await self.repo.get_dataset_info(dataset_id)

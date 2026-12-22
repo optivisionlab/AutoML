@@ -4,6 +4,10 @@ import {
   type ActiveModelsResponse,
   type CancelJobResponse,
   type DeploymentInfoResponse,
+  type CounterfactualPayload,
+  type CounterfactualResponse,
+  type ExplainPredictPayload,
+  type ExplainPredictResponse,
   type JobDetailPayload,
   type JobDetailResponse,
   type JobsListParams,
@@ -121,6 +125,24 @@ export const inferenceApi = baseApi.injectEndpoints({
           data: { data },
         };
       },
+    }),
+
+    // POST /api/v1/inference/models/{id}/explain
+    explainPredictions: builder.mutation<ExplainPredictResponse, ExplainPredictPayload>({
+      query: ({ jobId, data, n_samples, top_k }) => ({
+        url: `/api/v1/inference/models/${jobId}/explain`,
+        method: "POST",
+        data: { data, n_samples, top_k },
+      }),
+    }),
+
+    // POST /api/v1/inference/models/{id}/counterfactual
+    findCounterfactuals: builder.mutation<CounterfactualResponse, CounterfactualPayload>({
+      query: ({ jobId, ...body }) => ({
+        url: `/api/v1/inference/models/${jobId}/counterfactual`,
+        method: "POST",
+        data: body,
+      }),
     }),
 
     // 5.6 POST /api/v1/inference/models/{id}/predict/file
@@ -323,6 +345,8 @@ export const inferenceApi = baseApi.injectEndpoints({
 export const {
   useActivateModelMutation,
   useCancelPredictionMutation,
+  useExplainPredictionsMutation,
+  useFindCounterfactualsMutation,
   useExportDockerMutation,
   useExportModelMutation,
   useExportNotebookMutation,

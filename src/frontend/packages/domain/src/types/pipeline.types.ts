@@ -187,6 +187,85 @@ export interface SaveResultOutput {
   [key: string]: unknown;
 }
 
+// Node `explain` (pipeline v2.1.0): feature importance of the selected model, per original column
+export interface ExplainParams {
+  method?: string | null;
+  scoring?: string | null;
+  data?: "holdout" | "train_sample" | string | null;
+  n_rows?: number | null;
+  n_repeats?: number | null;
+  random_state?: number | null;
+  [key: string]: unknown;
+}
+
+export interface ExplainFeature {
+  name: string;
+  importance: number;
+  std: number;
+  share: number;
+}
+
+// Feature effect (partial dependence): the model's average output when every sampled row gets `value` for the column
+export interface ExplainEffectPoint {
+  value: string | number | boolean | null;
+  average: number;
+  /** Categorical columns: share of rows with this value */
+  share?: number;
+}
+
+export interface ExplainEffectFeature {
+  name: string;
+  kind: "numeric" | "categorical" | string;
+  /** Numeric columns: computed by the backend; null for categorical columns that are not flat */
+  trend: "increasing" | "decreasing" | "mixed" | "flat" | string | null;
+  spread: number;
+  max_at: string | number | boolean | null;
+  min_at: string | number | boolean | null;
+  points: ExplainEffectPoint[];
+}
+
+export interface ExplainEffects {
+  /** probability / label: of `class`; prediction: the predicted value (regression) */
+  explained: { type: "probability" | "label" | "prediction" | string; class: string | null };
+  n_rows: number;
+  features: ExplainEffectFeature[];
+}
+
+// Error analysis on out-of-fold predictions: where the model is wrong
+export interface ExplainErrorSlice {
+  feature: string;
+  slice: string;
+  n: number;
+  share: number;
+  error: number;
+  /** error / overall error */
+  lift: number;
+}
+
+export interface ExplainErrors {
+  /** in_sample: measured on rows the model learned from (optimistic) */
+  source: "out_of_fold" | "in_sample" | string;
+  n_rows: number;
+  /** error_rate (classification) or mae (regression) */
+  metric: "error_rate" | "mae" | string;
+  overall: number;
+  slices: ExplainErrorSlice[];
+  /** rows: actual class, columns: predicted class */
+  confusion: { labels: string[]; matrix: number[][] } | null;
+  classes: Array<{ label: string; n: number; error: number | null }> | null;
+}
+
+export interface ExplainOutput {
+  model_name?: string | null;
+  baseline_score?: number | null;
+  features?: ExplainFeature[];
+  /** Missing on jobs trained before feature effects existed */
+  effects?: ExplainEffects | null;
+  errors?: ExplainErrors | null;
+  warnings?: string[];
+  [key: string]: unknown;
+}
+
 export interface PipelineData {
   job_id?: string | null;
   version?: string;
@@ -206,6 +285,7 @@ export interface PipelineData {
   train?: PipelineBaseNode<Record<string, unknown>, TrainOutput>;
   select_best?: PipelineBaseNode<SelectBestParams, SelectBestOutput>;
   save_result?: PipelineBaseNode<SaveResultParams, SaveResultOutput>;
+  explain?: PipelineBaseNode<ExplainParams, ExplainOutput>;
   [customNodeKey: string]: unknown;
 }
 

@@ -186,6 +186,13 @@ def _named_targets(text: str, columns: list[str]) -> set[str]:
 # điều kiện của lời hứa đang chờ) vẫn làm ngay.
 
 
+# "Cần đổi gì để mô hình dự đoán yes", "phải thay đổi gì để thành ...", "làm sao để được dự đoán ..."
+_COUNTERFACTUAL_QUESTION = re.compile(
+    r"(cần|phải|nên)\s+(thay\s+)?đổi\s+(gì|những\s+gì|cái\s+gì)|làm\s+(sao|thế\s+nào)\s+để\s+.{0,40}(dự\s+đoán|thành)",
+    re.IGNORECASE,
+)
+
+
 def _user_text(message: str) -> str:
     """Phần do người dùng gõ (bỏ các dòng [Sự kiện] hệ thống chèn vào)."""
     return unicodedata.normalize(
@@ -730,6 +737,9 @@ class AgentTeam:
         self._turn_unknown_creates: list[str] = []
         # Dataset SQL Agent nhập trong lượt đang chạy - lượt lỗi thì phải báo lại.
         self._turn_imports: list[str] = []
+        # Sự thật từ các tool giải thích (link chi tiết, model đang kích hoạt không, kết quả what-if): code chuyển
+        # thẳng cho Manager, không để LLM chép lại (đã gặp: báo "model chưa kích hoạt" khi đang kích hoạt).
+        self._explanations: list[dict] = []
         # preview_id -> bảng / collection nguồn của lần chạy thử đó (để biết dataset nhập về đến từ bảng nào).
         self._preview_sources: dict[str, list[str]] = {}
         # Một lần xác nhận chạy tại một thời điểm (hai request xác nhận song song không chen nhau).
@@ -803,6 +813,10 @@ class AgentTeam:
             "preview_sql_query": self.preview_sql_query,
             "preview_mongo_query": self.preview_mongo_query,
             "import_database_query": self.import_database_query,
+            "explain_model": self.explain_model,
+            "explain_prediction": self.explain_prediction,
+            "what_if": self.what_if,
+            "counterfactual": self.counterfactual,
         }
         dispatch = {
             name: bound.get(name) or _DISPATCH[name]
@@ -1304,8 +1318,32 @@ class AgentTeam:
 
         before = set(self.handoff.jobs)
         unresolved_before = {record["record_id"] for record in self._unresolved_creates}
+        self._explanations = []
         result = self._run_subagent(OPERATION_AGENT, task, context)
         result["jobs_started"] = sorted(set(self.handoff.jobs) - before)
+        # "Cần đổi gì để thành X" only has an answer from the counterfactual tool; reasoning from
+        # contributions or effects instead gives made-up suggestions (seen with a local LLM)
+        asked = [task, *self.session.recent_user_messages(1)]
+        if (any(_COUNTERFACTUAL_QUESTION.search(_user_text(text or "")) for text in asked)
+                and not any(e.get("kind") == "counterfactual" for e in self._explanations)):
+            result["required_tool_missing"] = (
+                "Câu hỏi 'cần đổi gì để thành X' chỉ trả lời được bằng tool counterfactual, nhưng Operation Agent "
+                "CHƯA gọi. Đừng trả lời bằng báo cáo này: giao lại Operation Agent, ghi rõ dùng counterfactual với "
+                "mẫu, lớp muốn đạt và locked_columns."
+            )
+        if self._explanations:
+            result["explanations"] = self._explanations
+            active = {e.get("model_active") for e in self._explanations if e.get("model_active") is not None}
+            result["explanation_note"] = (
+                "Số liệu trong explanations do code ghi từ backend - tin các trường này hơn báo cáo nếu lệch. "
+                "Kết thúc câu trả lời bằng detail_link. Không tự kết luận rò rỉ dữ liệu: cột về sự kiện trước đó "
+                "(vd kết quả chiến dịch trước) không phải rò rỉ, và một giá trị cho xác suất rất cao không phải bằng "
+                "chứng rò rỉ. "
+                + ("Model ĐÃ được kích hoạt: không nói là chưa kích hoạt hay đang chờ xác nhận." if active == {True}
+                   else "Model CHƯA được kích hoạt: giải thích một dự đoán cần kích hoạt trước." if active == {False}
+                   else "model_active là trạng thái kích hoạt thật.")
+            )
+            self._explanations = []
         # Hành động thật Operation Agent vừa ĐỀ NGHỊ: chưa chạy, chờ người dùng bấm xác nhận trên thẻ.
         before_ids = {a["action_id"] for a in pending_before}
         awaiting = [a for a in self.actions.pending_public() if a["action_id"] not in before_ids]
@@ -1337,6 +1375,53 @@ class AgentTeam:
         return result
 
     # ------------------------------------------------- tool của sub-agent
+
+    def _note_explanation(self, kind: str, job_id: str, result: dict, **facts) -> dict:
+        if result.get("ok"):
+            entry = {"kind": kind, "job_id": job_id, "detail_link": result.get("detail_link"), **facts}
+            self._explanations.append({key: value for key, value in entry.items() if value is not None})
+        return result
+
+    def explain_model(self, api, job_id: str, top: int = tools.EXPLAIN_TOP_FEATURES) -> dict:
+        result = tools.explain_model(api, job_id, top)
+        return self._note_explanation(
+            "model", job_id, result,
+            available=result.get("available"),
+            model_active=result.get("model_active"),
+            reason=None if result.get("available") else result.get("reason"),
+        )
+
+    def explain_prediction(self, api, job_id: str, rows: list, top: int = 5) -> dict:
+        result = tools.explain_prediction(api, job_id, rows, top)
+        return self._note_explanation(
+            "prediction", job_id, result,
+            model_active=True,
+            predictions=[item.get("prediction") for item in result.get("items") or []] or None,
+        )
+
+    def what_if(self, api, job_id: str, row: dict, changes: dict) -> dict:
+        result = tools.what_if(api, job_id, row, changes)
+        return self._note_explanation(
+            "what_if", job_id, result,
+            model_active=True,
+            changes=result.get("changes"),
+            before=result.get("before"),
+            after=result.get("after"),
+            prediction_changed=result.get("prediction_changed"),
+        )
+
+    def counterfactual(self, api, job_id: str, row: dict, desired_class: str | None = None,
+                       features_to_vary: list | None = None, max_changes: int = 2,
+                       locked_columns: list | None = None) -> dict:
+        result = tools.counterfactual(api, job_id, row, desired_class, features_to_vary, max_changes, locked_columns)
+        return self._note_explanation(
+            "counterfactual", job_id, result,
+            model_active=True,
+            target_class=result.get("target_class"),
+            found=result.get("found"),
+            suggestions=result.get("suggestions"),
+            locked_columns=result.get("locked_columns"),
+        )
 
     def get_dataset_schema(self, api, dataset_id: str, problem_type: str = "", sample_rows: int = 3) -> dict:
         """get_dataset_schema của Data Agent, giữ kết quả lại làm hồ sơ cho Model Agent."""

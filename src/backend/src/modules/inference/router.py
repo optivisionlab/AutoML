@@ -10,7 +10,11 @@ from src.modules.datasets import SortNameEnum, SortTimeEnum
 from src.modules.inference.service import InferenceService
 from src.modules.inference.schemas import (
     ModelActivationUpdate,
+    CounterfactualRequest,
+    CounterfactualResponse,
     DeploymentInfoResponse,
+    ExplainRequest,
+    ExplainResponse,
     PredictRequest,
     PredictResponse,
     JobItemResponse,
@@ -197,6 +201,52 @@ async def predict_model(
 
     return responses.BaseResponse(
         message="Prediction executed successfully",
+        data=result,
+    )
+
+
+@router.post("/models/{id}/explain", response_model=responses.BaseResponse[ExplainResponse])
+async def explain_model_predictions(
+    id: str = Path(..., description="Training Job ID"),
+    payload: ExplainRequest = ...,
+    current_user: dict = Depends(dependencies.get_current_user),
+    service: InferenceService = Depends(get_inference_service),
+):
+    """
+    Explain predictions: how much each original column pushes each record's result up or down.
+    base_value + sum(contributions) + other_features == output_value. Model must be active (activate=1).
+    """
+    result = await service.explain(
+        current_user=current_user,
+        job_id=id,
+        request=payload,
+    )
+
+    return responses.BaseResponse(
+        message="Explanation computed successfully",
+        data=result,
+    )
+
+
+@router.post("/models/{id}/counterfactual", response_model=responses.BaseResponse[CounterfactualResponse])
+async def counterfactual_for_record(
+    id: str = Path(..., description="Training Job ID"),
+    payload: CounterfactualRequest = ...,
+    current_user: dict = Depends(dependencies.get_current_user),
+    service: InferenceService = Depends(get_inference_service),
+):
+    """
+    What would need to change: the fewest column changes (values seen in training) for which the model gives the
+    desired class, or a value in [desired_min, desired_max]. Describes the model, not causes. Model must be active.
+    """
+    result = await service.counterfactual(
+        current_user=current_user,
+        job_id=id,
+        request=payload,
+    )
+
+    return responses.BaseResponse(
+        message="Counterfactuals computed successfully",
         data=result,
     )
 

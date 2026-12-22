@@ -528,6 +528,68 @@ TOOL_SCHEMAS = [
         },
         ["job_id", "rows"],
     ),
+    _tool(
+        "explain_model",
+        (
+            "Giải thích model tốt nhất của một job đã xong: nó dựa vào những cột nào (mức ảnh hưởng theo %, backend "
+            "tính sẵn lúc huấn luyện). Dùng cho 'giải thích kết quả', 'mô hình dựa vào gì', 'cột nào quan trọng'. "
+            "Trả top_features, negligible_columns, detail_url (trang biểu đồ đầy đủ). Không cần kích hoạt model."
+        ),
+        {
+            "job_id": _JOB_ID,
+            "top": {"type": "integer", "description": "Số cột quan trọng nhất trả về, 1 đến 20. Mặc định 8."},
+        },
+        ["job_id"],
+    ),
+    _tool(
+        "explain_prediction",
+        (
+            "Vì sao model dự đoán như vậy cho từng mẫu (tối đa 20): đóng góp của từng cột kéo kết quả lên / xuống. "
+            "Cần model đã kích hoạt và mẫu đủ các cột đặc trưng của job."
+        ),
+        {
+            "job_id": _JOB_ID,
+            "rows": {"type": "array", "items": {"type": "object"}, "description": "Các mẫu cần giải thích."},
+            "top": {"type": "integer", "description": "Số cột đóng góp lớn nhất mỗi mẫu, 1 đến 20. Mặc định 5."},
+        },
+        ["job_id", "rows"],
+    ),
+    _tool(
+        "what_if",
+        (
+            "'Nếu đổi giá trị cột X thì sao': dự đoán cho mẫu gốc và mẫu đã sửa, báo kết quả trước / sau. Cần model "
+            "đã kích hoạt; row đủ các cột đặc trưng của job, changes chỉ gồm các cột muốn đổi."
+        ),
+        {
+            "job_id": _JOB_ID,
+            "row": {"type": "object", "description": "Mẫu gốc {cột: giá trị}."},
+            "changes": {"type": "object", "description": "Các cột cần đổi {cột: giá trị mới}."},
+        },
+        ["job_id", "row", "changes"],
+    ),
+    _tool(
+        "counterfactual",
+        (
+            "'Cần đổi gì để mô hình dự đoán thành X' (chỉ phân loại): backend tìm ít thay đổi nhất, giá trị lấy từ dữ "
+            "liệu huấn luyện. Cần model đã kích hoạt và row đủ cột đặc trưng. Cột người dùng nói không đổi được "
+            "→ BẮT BUỘC đưa vào locked_columns."
+        ),
+        {
+            "job_id": _JOB_ID,
+            "row": {"type": "object", "description": "Mẫu gốc {cột: giá trị}."},
+            "desired_class": {"type": "string", "description": "Lớp muốn đạt. Bỏ trống: lớp còn lại (bài toán 2 lớp)."},
+            "features_to_vary": {
+                "type": "array", "items": {"type": "string"},
+                "description": "Chỉ các cột được phép đổi. Bỏ trống: mọi cột.",
+            },
+            "max_changes": {"type": "integer", "description": "Số cột đổi tối đa trong một gợi ý, 1 đến 3. Mặc định 2."},
+            "locked_columns": {
+                "type": "array", "items": {"type": "string"},
+                "description": "Các cột KHÔNG được đổi (người dùng nói không đổi được, vd tuổi, tháng).",
+            },
+        },
+        ["job_id", "row"],
+    ),
 
     # --- Dùng chung ---------------------------------------------------------------
     _tool(
@@ -637,6 +699,10 @@ _DISPATCH = {
     "get_job_info": tools.get_job_info,
     "activate_model": tools.activate_model,
     "predict": tools.predict,
+    "explain_model": tools.explain_model,
+    "explain_prediction": tools.explain_prediction,
+    "what_if": tools.what_if,
+    "counterfactual": tools.counterfactual,
     "read_reference": tools.read_reference,
     "list_database_connections": tools.list_database_connections,
     "list_database_tables": tools.list_database_tables,

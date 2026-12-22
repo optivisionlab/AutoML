@@ -18,7 +18,11 @@ from src.shared import minio_service, kafka_service
 from src.modules.trainings import TrainingRepository
 from src.modules.trainings.pipeline import pipeline_from_job
 from src.modules.inference.schemas import (
+    CounterfactualRequest,
+    CounterfactualResponse,
     DeploymentInfoResponse,
+    ExplainRequest,
+    ExplainResponse,
     FeatureSchemaItem,
     PredictRequest,
     PredictResponse,
@@ -187,6 +191,116 @@ class InferenceService:
             predictions=predictions,
             latency_ms=round(latency_ms, 2),
             total_samples=len(request.data),
+        )
+
+    async def _explainable_job(self, current_user: dict, job_id: str, records: list[dict[str, Any]]) -> dict:
+        """
+        The job behind an explanation request: same access rules as predict, plus the checks explanations need.
+        """
+        job_doc = await self._get_validated_job(current_user, job_id)
+
+        if job_doc.get("activate", 0) != 1:
+            raise exceptions.CustomException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Model API for job '{job_id}' is currently INACTIVE. Please activate the model before requesting explanations.",
+                error_code=constants.ErrorCode.FORBIDDEN,
+            )
+
+        config = job_doc.get("config", {})
+        if isinstance(config.get("config"), dict):
+            config = config["config"]
+        if config.get("problem_type") == constants.ProblemType.TIME_SERIES:
+            raise exceptions.CustomException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Explanations are not available for time series models yet.",
+                error_code=constants.ErrorCode.BAD_REQUEST,
+            )
+
+        expected_features = config.get("list_feature", [])
+        for idx, row in enumerate(records):
+            missing_cols = [col for col in expected_features if col not in row]
+            if missing_cols:
+                raise exceptions.CustomException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Record at index {idx} is missing required feature columns: {missing_cols}",
+                    error_code=constants.ErrorCode.BAD_REQUEST,
+                )
+        return job_doc
+
+    @staticmethod
+    async def _invoke_explainer(job_id: str, job_doc: dict, method: str, *args: Any) -> tuple[dict, float]:
+        """
+        Runs an explanation method on the model's actor; failures and "unavailable" answers become 400.
+        """
+        try:
+            start_time = time.perf_counter()
+            result = await InferenceActorRegistry.invoke_actor(job_id, job_doc.get("model", {}), method, *args)
+            latency_ms = (time.perf_counter() - start_time) * 1000.0
+        except Exception as e:
+            raise exceptions.CustomException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to compute explanation: {str(e)}",
+                error_code=constants.ErrorCode.BAD_REQUEST,
+            )
+
+        if result.get("unavailable"):
+            raise exceptions.CustomException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result["unavailable"],
+                error_code=constants.ErrorCode.BAD_REQUEST,
+            )
+        return result, latency_ms
+
+    async def explain(
+        self,
+        current_user: dict,
+        job_id: str,
+        request: ExplainRequest,
+    ) -> ExplainResponse:
+        """
+        Contribution of each original column to the prediction of each record (same access rules as predict).
+        """
+        job_doc = await self._explainable_job(current_user, job_id, request.data)
+        result, latency_ms = await self._invoke_explainer(
+            job_id, job_doc, "explain", request.data, request.n_samples, request.top_k
+        )
+
+        return ExplainResponse(
+            job_id=job_id,
+            model_name=job_doc.get("best_model", "AutoML_Model"),
+            explained_output=result["explained_output"],
+            items=result["items"],
+            n_samples=result["n_samples"],
+            latency_ms=round(latency_ms, 2),
+        )
+
+    async def counterfactual(
+        self,
+        current_user: dict,
+        job_id: str,
+        request: CounterfactualRequest,
+    ) -> CounterfactualResponse:
+        """
+        The fewest column changes (values seen in training) that give the desired prediction for one record.
+        """
+        job_doc = await self._explainable_job(current_user, job_id, [request.data])
+        result, latency_ms = await self._invoke_explainer(
+            job_id,
+            job_doc,
+            "counterfactual",
+            request.data,
+            request.desired_class,
+            request.desired_min,
+            request.desired_max,
+            request.features_to_vary,
+            request.max_changes,
+        )
+
+        return CounterfactualResponse(
+            job_id=job_id,
+            model_name=job_doc.get("best_model", "AutoML_Model"),
+            latency_ms=round(latency_ms, 2),
+            **result,
         )
 
     async def predict_file(

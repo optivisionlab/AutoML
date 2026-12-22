@@ -328,3 +328,36 @@ class HAutoMLClient:
         return self._request(
             "POST", f"/inference/models/{_segment(job_id)}/predict", json={"data": rows}, timeout=timeout,
         )
+
+    def explain(
+        self, job_id: str, rows: list[dict], n_samples: int = 64, top_k: int = 8, timeout: float = 180.0,
+    ) -> dict:
+        """
+        POST /inference/models/{id}/explain - đóng góp của từng cột vào dự đoán của mỗi bản ghi
+        (docs/explanations.md). Model phải đang kích hoạt, như predict.
+        """
+        return self._request(
+            "POST",
+            f"/inference/models/{_segment(job_id)}/explain",
+            json={"data": rows, "n_samples": n_samples, "top_k": top_k},
+            timeout=timeout,
+        )
+
+    def counterfactual(
+        self,
+        job_id: str,
+        row: dict,
+        desired_class: str | None = None,
+        features_to_vary: list[str] | None = None,
+        max_changes: int = 2,
+        timeout: float = 180.0,
+    ) -> dict:
+        """POST /inference/models/{id}/counterfactual - ít thay đổi nhất để model dự đoán ra lớp mong muốn."""
+        body: dict = {"data": row, "max_changes": max_changes}
+        if desired_class is not None:
+            body["desired_class"] = desired_class
+        if features_to_vary:
+            body["features_to_vary"] = features_to_vary
+        return self._request(
+            "POST", f"/inference/models/{_segment(job_id)}/counterfactual", json=body, timeout=timeout,
+        )

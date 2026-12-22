@@ -21,6 +21,8 @@ Hệ thống hỗ trợ:
 | [Design Patterns](design-patterns.md) | Các design pattern được sử dụng trong hệ thống |
 | [Search Algorithms](search-algorithms.md) | Chi tiết về các thuật toán tìm kiếm |
 | [API Reference](api-reference.md) | Tài liệu REST API endpoints |
+| [Training pipeline JSON](training-pipeline.md) | JSON pipeline huấn luyện của job (`GET /api/v1/inference/jobs/{job_id}`) |
+| [Giải thích mô hình (xAI)](explanations.md) | Node `explain` và API `POST /api/v1/inference/models/{job_id}/explain` |
 | [Agent AI](agent.md) | Hệ thống đa agent chat (module `src/modules/agent`, API `/api/v1/agent/*`): kiến trúc, cấu hình, chạy, kiểm thử |
 
 ## Bắt đầu nhanh

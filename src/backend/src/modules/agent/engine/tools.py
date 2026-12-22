@@ -697,6 +697,11 @@ def get_job_info(client: HAutoMLClient, job_id: str, include_all_models: bool = 
         source = job_score_source(client, job_id)
         result["score_source"] = source
         result["score_note"] = SCORE_SOURCE_NOTES[source]
+        if config.get("problem_type") != "time_series":
+            result["explain_hint"] = (
+                "Kết quả này KHÔNG có mức ảnh hưởng của cột hay chỗ mô hình hay sai: câu 'giải thích kết quả', "
+                "'mô hình dựa vào gì', 'hay sai ở đâu' cần gọi thêm explain_model(job_id)."
+            )
     if config.get("problem_type") == "time_series":
         result["forecast_note"] = FORECAST_SCORE_NOTE
     return result
@@ -798,6 +803,457 @@ def predict(client: HAutoMLClient, job_id: str, rows: list) -> dict:
         ],
     }
 
+
+# ---------------------------------------------------------------------------------------------- giải thích (xAI)
+# Số liệu giải thích do BACKEND tính (node `explain` của pipeline, API /explain - docs/explanations.md); các tool dưới
+# đây chỉ đọc và rút gọn để LLM diễn đạt lại, không tự suy ra cột nào quan trọng.
+
+EXPLAIN_TOP_FEATURES = 8
+EXPLAIN_MAX_TOP = 20
+MAX_EXPLAIN_ROWS = 20
+# Cột chiếm dưới mức này trong tổng mức ảnh hưởng thì coi như mô hình gần như không dùng tới
+NEGLIGIBLE_SHARE = 0.02
+EXPLAIN_NOTE = (
+    "Mức ảnh hưởng mô tả mô hình dựa vào cột nào để dự đoán, KHÔNG phải quan hệ nhân quả ngoài đời thật. "
+    "Chỉ nêu cột và con số có trong kết quả tool này."
+)
+_EXPLAIN_UNAVAILABLE = {
+    "missing": "Job này huấn luyện trước khi có tính năng giải thích; huấn luyện lại để có lời giải thích.",
+    "skipped": "Job này không có lời giải thích (chuỗi thời gian chưa được hỗ trợ, hoặc job cũ).",
+    "running": "Lời giải thích đang được tính, thử lại sau ít phút.",
+    "queued": "Job chưa chạy tới bước giải thích.",
+}
+
+
+def explanation_detail_url(job_id: str) -> str:
+    """Trang chi tiết job, cuộn tới khối "Giải thích mô hình" (biểu đồ đầy đủ)."""
+    return f"/training-history/{job_id}#giai-thich"
+
+
+def _detail_link(job_id: str) -> str:
+    """Liên kết markdown dán thẳng vào câu trả lời."""
+    return f"[Xem biểu đồ giải thích đầy đủ]({explanation_detail_url(job_id)})"
+
+
+def _explain_ready_job(client: HAutoMLClient, job_id: str, need_active: bool) -> tuple[dict | None, dict | None]:
+    """Job của chính người dùng, đã huấn luyện xong (và đang kích hoạt nếu need_active)."""
+    job, problem = find_own_job(client, job_id)
+    if problem:
+        return None, problem
+    if job.get("status") != JOB_SUCCESS:
+        return None, {"ok": False, "error": f"Job '{job_id}' chưa huấn luyện xong, chưa có lời giải thích."}
+    if (job.get("config") or {}).get("problem_type") == "time_series":
+        return None, {"ok": False, "error": "Chưa hỗ trợ giải thích cho mô hình chuỗi thời gian."}
+    if need_active and job.get("activate") != 1:
+        return None, {
+            "ok": False,
+            "error": (
+                f"Model của job '{job_id}' chưa được kích hoạt nên chưa giải thích từng dự đoán được. "
+                "Đề nghị activate_model trước (cần người dùng bấm xác nhận)."
+            ),
+        }
+    return job, None
+
+
+def explain_model(client: HAutoMLClient, job_id: str, top: int = EXPLAIN_TOP_FEATURES) -> dict:
+    """
+    Mô hình tốt nhất của một job dựa vào những cột nào: đọc node `explain` (tầm quan trọng hoán vị theo cột gốc)
+    mà backend tính lúc huấn luyện. Không tính lại gì.
+    """
+    job, problem = _explain_ready_job(client, job_id, need_active=False)
+    if problem:
+        return problem
+
+    try:
+        pipeline = _call(client.get_job_pipeline, job_id)
+    except ApiError as error:
+        return _failure(error)
+
+    detail_url = explanation_detail_url(job_id)
+    node = pipeline.get("explain") if isinstance(pipeline, dict) else None
+    if not isinstance(node, dict):
+        return {"ok": True, "available": False, "reason": _EXPLAIN_UNAVAILABLE["missing"], "detail_url": detail_url}
+
+    status = node.get("status")
+    if status != "succeeded":
+        error = (node.get("error") or {}).get("message") if isinstance(node.get("error"), dict) else node.get("error")
+        reason = _EXPLAIN_UNAVAILABLE.get(status) or f"Không tính được lời giải thích: {error or 'lỗi không rõ'}."
+        return {"ok": True, "available": False, "status": status, "reason": reason, "detail_url": detail_url}
+
+    output = node.get("output") or {}
+    params = node.get("params") or {}
+    features = [f for f in output.get("features") or [] if isinstance(f, dict) and f.get("name") is not None]
+    try:
+        top = max(1, min(int(top), EXPLAIN_MAX_TOP))
+    except (TypeError, ValueError):
+        top = EXPLAIN_TOP_FEATURES
+
+    def percent(value) -> float:
+        return round(float(value or 0) * 100, 1)
+
+    top_features = [
+        {
+            "column": str(f["name"]),
+            "share_percent": percent(f.get("share")),
+            "importance": f.get("importance"),
+            # Độ lệch chuẩn lớn hơn mức ảnh hưởng: khác biệt nằm trong nhiễu, đừng xếp hạng chắc chắn
+            "within_noise": abs(float(f.get("std") or 0)) >= abs(float(f.get("importance") or 0)),
+        }
+        for f in features[:top]
+    ]
+    negligible = [str(f["name"]) for f in features if float(f.get("share") or 0) < NEGLIGIBLE_SHARE]
+
+    return {
+        "ok": True,
+        "available": True,
+        "job_id": job_id,
+        "model": output.get("model_name") or job.get("best_model"),
+        "target": (job.get("config") or {}).get("target"),
+        # Trạng thái kích hoạt THẬT: quyết định giải thích từng mẫu (explain_prediction / what_if) có chạy được không
+        "model_active": job.get("activate") == 1,
+        "metric": params.get("scoring"),
+        "measured_on": params.get("data"),
+        "rows_used": params.get("n_rows"),
+        "baseline_score": output.get("baseline_score"),
+        "columns_total": len(features),
+        "top_features": top_features,
+        "top3_share_percent": percent(sum(float(f.get("share") or 0) for f in features[:3])),
+        "negligible_columns": negligible,
+        "effects": _effects_brief(output.get("effects")),
+        "weak_spots": _weak_spots_brief(output.get("errors")),
+        "detail_url": detail_url,
+        "detail_link": _detail_link(job_id),
+        "note": (
+            EXPLAIN_NOTE + " Mức ảnh hưởng = điểm metric giảm bao nhiêu khi xáo trộn ngẫu nhiên cột đó. Rò rỉ dữ "
+            "liệu: chỉ nêu NGHI NGỜ với cột rõ ràng mô tả điều xảy ra SAU thời điểm cần dự đoán (vd thời lượng của "
+            "chính cuộc gọi đang dự đoán); cột về sự kiện trước đó (vd kết quả chiến dịch trước) không phải rò rỉ. "
+            "Không chắc thì khuyên người dùng tự kiểm tra, đừng khẳng định."
+        ),
+    }
+
+
+_TREND_TEXT = {
+    "increasing": "càng lớn thì kết quả càng tăng",
+    "decreasing": "càng lớn thì kết quả càng giảm",
+    "mixed": "tăng giảm không đều theo giá trị",
+    "flat": "gần như không đổi kết quả",
+}
+EFFECT_BRIEF_POINTS = 5
+WEAK_SPOT_SLICES = 3
+
+
+def _effects_brief(effects) -> dict | None:
+    """
+    Đường ảnh hưởng (partial dependence) rút gọn cho LLM: chiều tác động do code tính, vài điểm mốc.
+    None: job huấn luyện trước khi có phần này.
+    """
+    if not isinstance(effects, dict) or not effects.get("features"):
+        return None
+    explained = effects.get("explained") or {}
+    as_percent = explained.get("type") in ("probability", "label")
+
+    def show(value):
+        return round(float(value) * 100, 1) if as_percent and isinstance(value, (int, float)) else value
+
+    point_key = "predicted_percent" if as_percent else "predicted_value"
+    columns = []
+    for feature in effects["features"]:
+        points = feature.get("points") or []
+        if feature.get("kind") == "numeric" and len(points) > EFFECT_BRIEF_POINTS:
+            step = (len(points) - 1) / (EFFECT_BRIEF_POINTS - 1)
+            points = [points[round(i * step)] for i in range(EFFECT_BRIEF_POINTS)]
+        elif feature.get("kind") == "categorical":
+            points = sorted(points, key=lambda p: p.get("average") or 0, reverse=True)
+        columns.append({
+            "column": feature.get("name"),
+            "kind": feature.get("kind"),
+            "trend": _TREND_TEXT.get(feature.get("trend")) if feature.get("kind") == "numeric" or feature.get("trend") == "flat" else None,
+            "highest_at": feature.get("max_at"),
+            "lowest_at": feature.get("min_at"),
+            "spread": show(feature.get("spread")),
+            "points": [{"value": p.get("value"), point_key: show(p.get("average"))} for p in points],
+        })
+    return {
+        "explains": (
+            f"xác suất (%) mô hình dự đoán lớp '{explained.get('class')}'" if as_percent
+            else "giá trị dự đoán trung bình"
+        ),
+        "columns": columns,
+        "how_to_read": (
+            f"{point_key} = kết quả trung bình mô hình dự đoán khi MỌI dòng mẫu được gán giá trị value cho cột đó; "
+            "spread = chênh lệch lớn nhất. Đây KHÔNG phải tỉ lệ đoán sai (tỉ lệ sai nằm ở weak_spots) và không phải "
+            "quan hệ nhân quả. Câu hỏi 'cột X tác động thế nào' trả lời bằng phần này, không cần what_if."
+        ),
+    }
+
+
+def _weak_spots_brief(errors) -> dict | None:
+    """
+    Mô hình hay sai ở đâu (backend tính trên dự đoán ngoài fold), rút gọn cho LLM. None: job cũ chưa có.
+    """
+    if not isinstance(errors, dict):
+        return None
+    as_percent = errors.get("metric") == "error_rate"
+
+    def show(value):
+        return round(float(value) * 100, 1) if as_percent and isinstance(value, (int, float)) else value
+
+    error_key = "wrong_percent" if as_percent else "mae"
+    return {
+        "metric": "tỉ lệ dự đoán sai (%)" if as_percent else "sai số tuyệt đối trung bình (MAE)",
+        "overall": show(errors.get("overall")),
+        "rows_checked": errors.get("n_rows"),
+        "in_sample": errors.get("source") == "in_sample",
+        "worst_slices": [
+            {
+                "column": entry.get("feature"),
+                "slice": entry.get("slice"),
+                "rows": entry.get("n"),
+                error_key: show(entry.get("error")),
+                "times_worse": entry.get("lift"),
+            }
+            for entry in (errors.get("slices") or [])[:WEAK_SPOT_SLICES]
+        ],
+        "per_class_error": (
+            [
+                {
+                    "class": c.get("label"), "rows": c.get("n"), error_key: show(c.get("error")),
+                    "wrong_rows": wrong,
+                    "meaning": (
+                        f"{wrong} trên {c.get('n')} dòng thật sự là '{c.get('label')}' ({show(c.get('error'))}%) bị mô "
+                        "hình đoán thành lớp khác"
+                    ),
+                }
+                for c in errors.get("classes") or []
+                for wrong in [round((c.get("n") or 0) * float(c.get("error") or 0))]
+            ]
+            or None
+        ),
+        "note": (
+            "Lỗi đo trên các dòng mô hình KHÔNG được học (dự đoán ngoài fold). Chỉ nêu các nhóm và con số có ở đây; "
+            "không lấy số từ effects (đó là xác suất dự đoán, không phải tỉ lệ sai). "
+            + ("in_sample = true: đo trên dữ liệu đã học, lạc quan hơn thực tế - nói rõ điều này." if errors.get("source") == "in_sample" else "")
+        ),
+    }
+
+
+def _explain_rows(client: HAutoMLClient, job: dict, job_id: str, rows: list, top_k: int, n_samples: int) -> dict:
+    features = (job.get("config") or {}).get("list_feature") or []
+    missing = sorted({f for f in features for row in rows if f not in row})
+    if missing:
+        return {"ok": False, "error": f"Mẫu thiếu cột mà model cần: {', '.join(missing)}.", "required_columns": features}
+    payload = [{f: row.get(f) for f in features} if features else row for row in rows]
+    try:
+        return {"ok": True, "result": _call(client.explain, job_id, payload, n_samples=n_samples, top_k=top_k)}
+    except ApiError as error:
+        return _failure(error)
+
+
+def _explained_item(item: dict, output_type: str | None) -> dict:
+    as_percent = output_type in ("probability", "label")
+
+    def show(value):
+        if not isinstance(value, (int, float)):
+            return value
+        return round(value * 100, 1) if as_percent else round(value, 4)
+
+    return {
+        "prediction": item.get("prediction"),
+        "explained_class": item.get("explained_class"),
+        "base_value": show(item.get("base_value")),
+        "output_value": show(item.get("output_value")),
+        "contributions": [
+            {"column": c.get("feature"), "value": c.get("value"), "contribution": show(c.get("contribution"))}
+            for c in item.get("contributions") or []
+        ],
+        "other_columns": show(item.get("other_features")),
+    }
+
+
+def explain_prediction(client: HAutoMLClient, job_id: str, rows: list, top: int = 5) -> dict:
+    """
+    Vì sao model dự đoán như vậy cho từng mẫu: đóng góp của từng cột (giá trị Shapley, backend tính qua /explain).
+    base_value + tổng contribution + other_columns = output_value.
+    """
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        return {"ok": False, "error": "rows phải là danh sách mẫu, mỗi mẫu là một object {cột: giá trị}."}
+    if len(rows) > MAX_EXPLAIN_ROWS:
+        return {"ok": False, "error": f"Tối đa {MAX_EXPLAIN_ROWS} mẫu mỗi lần giải thích."}
+
+    job, problem = _explain_ready_job(client, job_id, need_active=True)
+    if problem:
+        return problem
+    try:
+        top = max(1, min(int(top), EXPLAIN_MAX_TOP))
+    except (TypeError, ValueError):
+        top = 5
+
+    sent = _explain_rows(client, job, job_id, rows, top_k=top, n_samples=64)
+    if not sent["ok"]:
+        return sent
+    result = sent["result"] or {}
+    output = result.get("explained_output") or {}
+    unit = "phần trăm (xác suất của lớp được dự đoán)" if output.get("type") in ("probability", "label") else "đơn vị của cột mục tiêu"
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "model": result.get("model_name"),
+        "target": (job.get("config") or {}).get("target"),
+        "explained": output.get("type"),
+        "unit": unit,
+        "items": [_explained_item(item, output.get("type")) for item in result.get("items") or []],
+        "detail_url": explanation_detail_url(job_id),
+        "detail_link": _detail_link(job_id),
+        "note": (
+            EXPLAIN_NOTE + " contribution dương kéo kết quả lên, âm kéo xuống; base_value là mức trung bình. "
+            "contribution chỉ đúng cho CHÍNH mẫu này: KHÔNG cộng / trừ chúng để đoán kết quả khi đổi giá trị một "
+            "cột - câu hỏi 'nếu đổi X thì sao' phải gọi what_if."
+        ),
+    }
+
+
+def what_if(client: HAutoMLClient, job_id: str, row: dict, changes: dict) -> dict:
+    """
+    "Nếu đổi giá trị X thì sao": dự đoán cho mẫu gốc và mẫu đã sửa (cùng một lời gọi /explain), báo kết quả
+    trước / sau và đóng góp của các cột vừa đổi.
+    """
+    if not isinstance(row, dict) or not row:
+        return {"ok": False, "error": "row phải là một mẫu {cột: giá trị}."}
+    if not isinstance(changes, dict) or not changes:
+        return {"ok": False, "error": "changes phải là object {cột: giá trị mới}, ít nhất một cột."}
+
+    job, problem = _explain_ready_job(client, job_id, need_active=True)
+    if problem:
+        return problem
+    features = (job.get("config") or {}).get("list_feature") or []
+    unknown = sorted(c for c in changes if features and c not in features)
+    if unknown:
+        return {"ok": False, "error": f"Cột không phải đặc trưng của model: {', '.join(unknown)}.", "required_columns": features}
+
+    changed = {**row, **changes}
+    sent = _explain_rows(client, job, job_id, [row, changed], top_k=EXPLAIN_MAX_TOP, n_samples=64)
+    if not sent["ok"]:
+        return sent
+    result = sent["result"] or {}
+    output_type = (result.get("explained_output") or {}).get("type")
+    items = [_explained_item(item, output_type) for item in result.get("items") or []]
+    if len(items) != 2:
+        return {"ok": False, "error": "Backend không trả đủ kết quả cho hai mẫu."}
+
+    def summary(item):
+        return {
+            "prediction": item["prediction"],
+            "confidence_percent" if output_type in ("probability", "label") else "value": item["output_value"],
+            "changed_columns": [c for c in item["contributions"] if c["column"] in changes],
+        }
+
+    before, after = summary(items[0]), summary(items[1])
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "target": (job.get("config") or {}).get("target"),
+        "changes": changes,
+        "before": before,
+        "after": after,
+        "prediction_changed": before["prediction"] != after["prediction"],
+        "detail_link": _detail_link(job_id),
+        "note": (
+            "confidence_percent là xác suất mô hình gán cho chính dự đoán của từng mẫu. Đây là phản ứng của MÔ HÌNH "
+            "khi đổi giá trị, không phải kết quả ngoài đời thật sẽ thay đổi như vậy."
+        ),
+    }
+
+
+
+def counterfactual(
+    client: HAutoMLClient,
+    job_id: str,
+    row: dict,
+    desired_class: str | None = None,
+    features_to_vary: list | None = None,
+    max_changes: int = 2,
+    locked_columns: list | None = None,
+) -> dict:
+    """
+    "Cần đổi gì để thành X": backend tìm ít thay đổi nhất (giá trị lấy từ dữ liệu huấn luyện) để mô hình dự đoán ra
+    lớp mong muốn. Chỉ cho phân loại; agent không tự đề xuất thay đổi.
+    """
+    if not isinstance(row, dict) or not row:
+        return {"ok": False, "error": "row phải là một mẫu {cột: giá trị}."}
+
+    job, problem = _explain_ready_job(client, job_id, need_active=True)
+    if problem:
+        return problem
+    config = job.get("config") or {}
+    if config.get("problem_type") != "classification":
+        return {"ok": False, "error": "Gợi ý 'cần đổi gì' hiện chỉ hỗ trợ bài toán phân loại."}
+    features = config.get("list_feature") or []
+    missing = sorted(f for f in features if f not in row)
+    if missing:
+        return {"ok": False, "error": f"Mẫu thiếu cột mà model cần: {', '.join(missing)}.", "required_columns": features}
+    vary = [str(c) for c in features_to_vary] if features_to_vary else None
+    locked = [str(c) for c in locked_columns] if locked_columns else []
+    unknown = sorted(c for c in (vary or []) + locked if features and c not in features)
+    if unknown:
+        return {"ok": False, "error": f"Cột không phải đặc trưng của model: {', '.join(unknown)}.", "required_columns": features}
+    if locked:
+        # Columns the user cannot change: everything else may vary (within features_to_vary when given)
+        vary = [c for c in (vary or features) if c not in locked]
+        if not vary:
+            return {"ok": False, "error": "Mọi cột đều bị khoá: cần ít nhất một cột được phép đổi."}
+    try:
+        max_changes = max(1, min(int(max_changes), 3))
+    except (TypeError, ValueError):
+        max_changes = 2
+
+    payload = {f: row.get(f) for f in features} if features else row
+    try:
+        result = _call(
+            client.counterfactual, job_id, payload,
+            desired_class=None if desired_class in (None, "") else str(desired_class),
+            features_to_vary=vary, max_changes=max_changes,
+        )
+    except ApiError as error:
+        return _failure(error)
+
+    as_percent = result.get("explained") in ("probability", "label")
+
+    def show(value):
+        # Text with the % sign: a bare 0.1 (= 0.1 %) is easily read back as a probability of 10 %
+        if not as_percent or not isinstance(value, (int, float)):
+            return value
+        percent = float(value) * 100
+        return f"{percent:.2f}%" if 0 < percent < 1 else f"{percent:.1f}%"
+
+    target = result.get("target") or {}
+    return {
+        "ok": True,
+        "job_id": job_id,
+        "target_class": target.get("class"),
+        "original": {
+            "prediction": (result.get("original") or {}).get("prediction"),
+            "target_class_percent": show((result.get("original") or {}).get("score")),
+        },
+        "already_predicted": bool(result.get("already_satisfied")),
+        "found": bool(result.get("found")),
+        "suggestions": [
+            {
+                "changes": c.get("changes"),
+                "prediction": c.get("prediction"),
+                "target_class_percent": show(c.get("score")),
+            }
+            for c in result.get("counterfactuals") or []
+        ],
+        "columns_allowed_to_change": vary or "tất cả",
+        "locked_columns": locked,
+        "max_changes": max_changes,
+        "detail_link": _detail_link(job_id),
+        "note": (
+            "Đây là thay đổi ít nhất khiến MÔ HÌNH đổi dự đoán (giá trị lấy từ dữ liệu huấn luyện), không phải lời "
+            "khuyên hay quan hệ nhân quả. found = false: không có cách nào với tối đa max_changes cột - nói đúng như "
+            "vậy, đừng tự nghĩ ra thay đổi. Cột người dùng không đổi được (vd tuổi) thì gọi lại với features_to_vary."
+        ),
+    }
 
 # Giới hạn độ dài một reference trả về, tránh một file dài làm phình context.
 _MAX_REFERENCE_CHARS = 6000

@@ -70,12 +70,14 @@ class ModelInferenceActor:
             self.feature_names = artifact.get("feature_names", [])
             self.target_name = artifact.get("target_name", "target")
             self.problem_type = artifact.get("problem_type", "classification")
+            self.background = artifact.get("background")
         else:
             self.model = artifact
             self.preprocessor = None
             self.feature_names = []
             self.target_name = "target"
             self.problem_type = "classification"
+            self.background = None
 
     def cleanup(self) -> None:
         self.model = None
@@ -139,6 +141,63 @@ class ModelInferenceActor:
 
         df_input = pd.DataFrame(records)
         return self._predict_df(df_input, expected_features=expected_features)
+
+    def explain(
+        self,
+        records: list[dict[str, Any]],
+        n_samples: int,
+        top_k: int,
+    ) -> dict[str, Any]:
+        """
+        Per-column contributions for each record. Returns {"unavailable": reason} instead of raising when the model
+        cannot be explained, so the caller can answer 400 without the registry recreating the actor.
+        """
+        # Imported here: the explanations module pulls in model code the actor does not need for predictions
+        from src.modules.explanations import ExplanationUnavailable, explain_records
+
+        try:
+            return explain_records(
+                model=self.model,
+                preprocessor=self.preprocessor,
+                problem_type=self.problem_type,
+                background=self.background,
+                records=records,
+                n_samples=n_samples,
+                top_k=top_k,
+            )
+        except ExplanationUnavailable as exc:
+            return {"unavailable": str(exc)}
+
+    def counterfactual(
+        self,
+        record: dict[str, Any],
+        desired_class: str | None,
+        desired_min: float | None,
+        desired_max: float | None,
+        features_to_vary: list[str] | None,
+        max_changes: int,
+    ) -> dict[str, Any]:
+        """
+        The fewest column changes that give the desired prediction. Like explain, answers {"unavailable": reason}
+        (also for a bad request, e.g. an unknown class) instead of raising.
+        """
+        from src.modules.explanations import ExplanationUnavailable, counterfactual
+
+        try:
+            return counterfactual(
+                model=self.model,
+                preprocessor=self.preprocessor,
+                problem_type=self.problem_type,
+                background=self.background,
+                record=record,
+                desired_class=desired_class,
+                desired_min=desired_min,
+                desired_max=desired_max,
+                features_to_vary=features_to_vary,
+                max_changes=max_changes,
+            )
+        except (ExplanationUnavailable, ValueError) as exc:
+            return {"unavailable": str(exc)}
 
     def predict_file(
         self,
