@@ -1,11 +1,25 @@
 /**
- * Logic thuần cho màn hình "Kết nối database" (không import React / alias "@/" để chạy được bằng
- * node:test - xem connectionForm.test.ts). Ràng buộc chép theo backend:
- * src/backend/src/modules/database_connections/schemas.py và service.py (_validate_fields).
+ * Pure logic for saved database connections (no React / "@/" imports so it runs under node:test;
+ * see connectionForm.test.ts). Constraints mirror backend:
+ * src/backend/src/modules/database_connections/schemas.py and service.py (_validate_fields).
  */
 
-export type ConnectionType = "postgres" | "mysql" | "sqlite" | "duckdb" | "mongodb";
-export type ConnectionKind = "server" | "file" | "mongo";
+export type ConnectionType =
+  | "postgres"
+  | "mysql"
+  | "sqlite"
+  | "duckdb"
+  | "mongodb"
+  | "mssql"
+  | "oracle"
+  | "clickhouse"
+  | "trino"
+  | "hive"
+  | "snowflake"
+  | "bigquery"
+  | "redshift";
+
+export type ConnectionKind = "server" | "file" | "mongo" | "cloud";
 
 export interface ConnectionTypeConfig {
   label: string;
@@ -13,6 +27,7 @@ export interface ConnectionTypeConfig {
   defaultPort?: number;
   usernameRequired: boolean;
   hasSchema: boolean;
+  supportsFreeQuery: boolean;
   databasePlaceholder: string;
   hostPlaceholder?: string;
   usernamePlaceholder?: string;
@@ -25,6 +40,7 @@ export const CONNECTION_TYPES: Record<ConnectionType, ConnectionTypeConfig> = {
     defaultPort: 5432,
     usernameRequired: true,
     hasSchema: true,
+    supportsFreeQuery: true,
     databasePlaceholder: "datasets",
     hostPlaceholder: "db.example.internal",
     usernamePlaceholder: "hautoml_ro",
@@ -35,6 +51,7 @@ export const CONNECTION_TYPES: Record<ConnectionType, ConnectionTypeConfig> = {
     defaultPort: 3306,
     usernameRequired: true,
     hasSchema: false,
+    supportsFreeQuery: true,
     databasePlaceholder: "datasets",
     hostPlaceholder: "db.example.internal",
     usernamePlaceholder: "hautoml_ro",
@@ -44,6 +61,7 @@ export const CONNECTION_TYPES: Record<ConnectionType, ConnectionTypeConfig> = {
     kind: "file",
     usernameRequired: false,
     hasSchema: false,
+    supportsFreeQuery: true,
     databasePlaceholder: "glass.sqlite",
   },
   duckdb: {
@@ -51,6 +69,7 @@ export const CONNECTION_TYPES: Record<ConnectionType, ConnectionTypeConfig> = {
     kind: "file",
     usernameRequired: false,
     hasSchema: false,
+    supportsFreeQuery: true,
     databasePlaceholder: "sales.duckdb",
   },
   mongodb: {
@@ -59,9 +78,95 @@ export const CONNECTION_TYPES: Record<ConnectionType, ConnectionTypeConfig> = {
     defaultPort: 27017,
     usernameRequired: false,
     hasSchema: false,
+    supportsFreeQuery: true,
     databasePlaceholder: "shop",
     hostPlaceholder: "mongo.example.internal",
     usernamePlaceholder: "reader",
+  },
+  mssql: {
+    label: "SQL Server (MSSQL)",
+    kind: "server",
+    defaultPort: 1433,
+    usernameRequired: true,
+    hasSchema: true,
+    supportsFreeQuery: false,
+    databasePlaceholder: "my_database",
+    hostPlaceholder: "mssql.example.internal",
+    usernamePlaceholder: "reader",
+  },
+  oracle: {
+    label: "Oracle Database",
+    kind: "server",
+    defaultPort: 1521,
+    usernameRequired: true,
+    hasSchema: true,
+    supportsFreeQuery: false,
+    databasePlaceholder: "ORCL",
+    hostPlaceholder: "oracle.example.internal",
+    usernamePlaceholder: "reader",
+  },
+  clickhouse: {
+    label: "ClickHouse",
+    kind: "server",
+    defaultPort: 8123,
+    usernameRequired: false,
+    hasSchema: false,
+    supportsFreeQuery: false,
+    databasePlaceholder: "default",
+    hostPlaceholder: "clickhouse.example.internal",
+    usernamePlaceholder: "default",
+  },
+  trino: {
+    label: "Trino / Presto",
+    kind: "server",
+    defaultPort: 8080,
+    usernameRequired: false,
+    hasSchema: true,
+    supportsFreeQuery: false,
+    databasePlaceholder: "catalog (e.g. hive)",
+    hostPlaceholder: "trino.example.internal",
+    usernamePlaceholder: "admin",
+  },
+  hive: {
+    label: "Apache Hive",
+    kind: "server",
+    defaultPort: 10000,
+    usernameRequired: false,
+    hasSchema: false,
+    supportsFreeQuery: false,
+    databasePlaceholder: "default",
+    hostPlaceholder: "hive.example.internal",
+    usernamePlaceholder: "hive",
+  },
+  snowflake: {
+    label: "Snowflake",
+    kind: "server",
+    defaultPort: 443,
+    usernameRequired: true,
+    hasSchema: true,
+    supportsFreeQuery: false,
+    databasePlaceholder: "SNOWFLAKE_SAMPLE_DATA",
+    hostPlaceholder: "account.region.snowflakecomputing.com",
+    usernamePlaceholder: "reader",
+  },
+  bigquery: {
+    label: "Google BigQuery",
+    kind: "cloud",
+    usernameRequired: false,
+    hasSchema: true,
+    supportsFreeQuery: false,
+    databasePlaceholder: "my-gcp-project",
+  },
+  redshift: {
+    label: "Amazon Redshift",
+    kind: "server",
+    defaultPort: 5439,
+    usernameRequired: true,
+    hasSchema: true,
+    supportsFreeQuery: false,
+    databasePlaceholder: "dev",
+    hostPlaceholder: "cluster.redshift.amazonaws.com",
+    usernamePlaceholder: "awsuser",
   },
 };
 
@@ -71,18 +176,33 @@ export const CONNECTION_TYPE_ORDER: ConnectionType[] = [
   "sqlite",
   "duckdb",
   "mongodb",
+  "mssql",
+  "oracle",
+  "clickhouse",
+  "trino",
+  "hive",
+  "snowflake",
+  "bigquery",
+  "redshift",
 ];
+
+export const MAX_IMPORT_TABLES = 50;
 
 export const isConnectionType = (value: unknown): value is ConnectionType =>
   typeof value === "string" && value in CONNECTION_TYPES;
 
-/** Giới hạn độ dài chép từ schemas.py. */
+export const supportsFreeQuery = (dbType: string): boolean =>
+  isConnectionType(dbType) && CONNECTION_TYPES[dbType].supportsFreeQuery;
+
+/** Length limits mirroring backend schemas.py. */
 export const LIMITS = {
   name: 100,
   database: 255,
   host: 255,
   username: 255,
   description: 1000,
+  extraParam: 255,
+  datasetName: 100,
 } as const;
 
 const SCHEMA_PATTERN = /^[A-Za-z_][A-Za-z0-9_$]{0,62}$/;
@@ -97,6 +217,13 @@ export interface ConnectionFormState {
   password: string;
   schema_name: string;
   description: string;
+  trust_server_certificate: "" | "true" | "false";
+  oracle_sid: string;
+  snowflake_warehouse: string;
+  snowflake_role: string;
+  bigquery_dataset_id: string;
+  bigquery_cred_file: string;
+  hive_auth: string;
 }
 
 export const emptyForm = (dbType: ConnectionType = "postgres"): ConnectionFormState => ({
@@ -109,9 +236,16 @@ export const emptyForm = (dbType: ConnectionType = "postgres"): ConnectionFormSt
   password: "",
   schema_name: "",
   description: "",
+  trust_server_certificate: "",
+  oracle_sid: "",
+  snowflake_warehouse: "",
+  snowflake_role: "",
+  bigquery_dataset_id: "",
+  bigquery_cred_file: "",
+  hive_auth: "",
 });
 
-/** Đổi loại: giữ tên / mô tả, xoá các trường không còn hợp lệ, port về mặc định của loại mới. */
+/** Preserve name/description when switching type; reset incompatible fields. */
 export const changeType = (
   form: ConnectionFormState,
   dbType: ConnectionType,
@@ -123,7 +257,7 @@ export const changeType = (
 
 export type FormMode = "create" | "edit";
 
-/** Khoá i18n (namespace DatabaseConnections.errors) của lỗi đầu tiên theo từng trường. */
+/** i18n keys (namespace DatabaseConnections.errors) for the first error per field. */
 export type FieldErrors = Partial<Record<keyof ConnectionFormState, string>>;
 
 const parsePort = (raw: string): number | null | "invalid" => {
@@ -141,12 +275,12 @@ export function validateForm(form: ConnectionFormState, mode: FormMode): FieldEr
   if (!name) errors.name = "nameRequired";
   else if (name.length > LIMITS.name) errors.name = "tooLong";
 
-  // Sửa: trường kết nối để trống = giữ nguyên (backend không trả các giá trị cũ để điền sẵn).
+  // Edit mode: leaving connection fields blank keeps stored values.
   const required = mode === "create";
   if (required && !form.database.trim()) errors.database = "databaseRequired";
   if (form.database.trim().length > LIMITS.database) errors.database = "tooLong";
 
-  if (config.kind !== "file") {
+  if (config.kind !== "file" && config.kind !== "cloud") {
     if (required && !form.host.trim()) errors.host = "hostRequired";
     else if (/[\s,/]/.test(form.host.trim())) errors.host = "hostInvalid";
     if (form.host.trim().length > LIMITS.host) errors.host = "tooLong";
@@ -160,6 +294,17 @@ export function validateForm(form: ConnectionFormState, mode: FormMode): FieldEr
     errors.schema_name = "schemaInvalid";
   }
   if (form.description.length > LIMITS.description) errors.description = "tooLong";
+
+  for (const key of [
+    "oracle_sid",
+    "snowflake_warehouse",
+    "snowflake_role",
+    "bigquery_dataset_id",
+    "bigquery_cred_file",
+    "hive_auth",
+  ] as const) {
+    if (form[key].trim().length > LIMITS.extraParam) errors[key] = "tooLong";
+  }
   return errors;
 }
 
@@ -172,12 +317,31 @@ export interface CreatePayload {
   username?: string;
   password?: string;
   schema_name?: string;
+  extra_params?: Record<string, unknown>;
   description?: string;
 }
 
 export type UpdatePayload = Partial<Omit<CreatePayload, "db_type">>;
 
-/** Chỉ gửi trường đúng loại nguồn: SQLite/DuckDB bị backend từ chối nếu có host / tài khoản. */
+function buildExtraParams(form: ConnectionFormState): Record<string, unknown> | undefined {
+  const extra: Record<string, unknown> = {};
+  if (form.db_type === "mssql" && (form.trust_server_certificate === "true" || form.trust_server_certificate === "false")) {
+    extra.trust_server_certificate = form.trust_server_certificate === "true";
+  } else if (form.db_type === "oracle" && form.oracle_sid.trim()) {
+    extra.sid = form.oracle_sid.trim();
+  } else if (form.db_type === "snowflake") {
+    if (form.snowflake_warehouse.trim()) extra.warehouse = form.snowflake_warehouse.trim();
+    if (form.snowflake_role.trim()) extra.role = form.snowflake_role.trim();
+  } else if (form.db_type === "bigquery") {
+    if (form.bigquery_dataset_id.trim()) extra.dataset_id = form.bigquery_dataset_id.trim();
+    if (form.bigquery_cred_file.trim()) extra.cred_file_path = form.bigquery_cred_file.trim();
+  } else if (form.db_type === "hive" && form.hive_auth.trim()) {
+    extra.auth = form.hive_auth.trim();
+  }
+  return Object.keys(extra).length > 0 ? extra : undefined;
+}
+
+/** Send only fields valid for the selected DB type. */
 function connectionFields(form: ConnectionFormState): UpdatePayload {
   const config = CONNECTION_TYPES[form.db_type];
   const out: UpdatePayload = {};
@@ -185,16 +349,22 @@ function connectionFields(form: ConnectionFormState): UpdatePayload {
   if (database) out.database = database;
   if (config.kind === "file") return out;
 
+  const schema = form.schema_name.trim();
+  if (config.hasSchema && schema) out.schema_name = schema;
+
+  const extra = buildExtraParams(form);
+  if (extra) out.extra_params = extra;
+
+  if (config.kind === "cloud") return out;
+
   const host = form.host.trim();
   if (host) out.host = host;
   const port = parsePort(form.port);
   if (typeof port === "number") out.port = port;
   const username = form.username.trim();
   if (username) out.username = username;
-  // Mật khẩu giữ nguyên từng ký tự (có thể có dấu cách ở đầu / cuối).
+  // Preserve password characters verbatim (may include leading/trailing spaces).
   if (form.password) out.password = form.password;
-  const schema = form.schema_name.trim();
-  if (config.hasSchema && schema) out.schema_name = schema;
   return out;
 }
 
@@ -210,8 +380,8 @@ export function buildCreatePayload(form: ConnectionFormState): CreatePayload {
 }
 
 /**
- * Sửa: tên luôn gửi; mô tả gửi khi khác bản cũ (chuỗi rỗng = xoá mô tả); trường kết nối chỉ gửi
- * khi người dùng nhập, mật khẩu trống = giữ mật khẩu cũ.
+ * Edit: always send name; send description when changed (empty string clears it); send connection
+ * fields only when entered (empty password keeps the stored password).
  */
 export function buildUpdatePayload(
   form: ConnectionFormState,
@@ -223,9 +393,9 @@ export function buildUpdatePayload(
   return payload;
 }
 
-// ------------------------------------------------------------------ hiển thị
+// ------------------------------------------------------------------ display helpers
 
-/** Ô dữ liệu -> chuỗi hiển thị (React tự escape, không dùng HTML). */
+/** Convert a table cell to display text (escaped by React, never raw HTML). */
 export function formatCell(value: unknown, maxLength = 200): string {
   let text: string;
   if (value === null || value === undefined) text = "NULL";
@@ -239,7 +409,7 @@ export function formatCell(value: unknown, maxLength = 200): string {
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
-/** Tên cột trong kết quả describe (SQL: {name, type}; MongoDB: {name, types}). */
+/** Column label from describe output (SQL: {name, type}; MongoDB: {name, types}). */
 export function columnLabel(column: Record<string, unknown>): { name: string; type: string } {
   const name = typeof column.name === "string" ? column.name : formatCell(column.name);
   const raw = column.type ?? column.types ?? column.data_type ?? "";

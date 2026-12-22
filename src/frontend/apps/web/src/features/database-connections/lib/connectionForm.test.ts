@@ -10,12 +10,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  CONNECTION_TYPE_ORDER,
   buildCreatePayload,
   buildUpdatePayload,
   changeType,
   columnLabel,
   emptyForm,
   formatCell,
+  supportsFreeQuery,
   validateForm,
   type ConnectionFormState,
 } from "./connectionForm";
@@ -127,4 +129,75 @@ test("hiển thị ô dữ liệu: NULL, object, cắt chuỗi dài", () => {
     name: "ri",
     type: "double precision",
   });
+});
+
+test("đủ 13 loại DB (12 SQL + MongoDB) và chỉ 5 loại lõi mở free query", () => {
+  assert.equal(CONNECTION_TYPE_ORDER.length, 13);
+  for (const db of ["postgres", "mysql", "sqlite", "duckdb", "mongodb"]) {
+    assert.equal(supportsFreeQuery(db), true);
+  }
+  for (const db of ["mssql", "oracle", "clickhouse", "trino", "hive", "snowflake", "bigquery", "redshift"]) {
+    assert.equal(supportsFreeQuery(db), false);
+  }
+});
+
+test("extra_params cho MSSQL, BigQuery, Oracle, Snowflake, Hive", () => {
+  const mssql = buildCreatePayload({
+    ...emptyForm("mssql"),
+    name: "MS",
+    database: "sales",
+    host: "mssql.internal",
+    username: "reader",
+    trust_server_certificate: "false",
+  });
+  assert.deepEqual(mssql.extra_params, { trust_server_certificate: false });
+
+  const bqForm: ConnectionFormState = {
+    ...emptyForm("bigquery"),
+    name: "BQ",
+    database: "my-project",
+    host: "ignored",
+    username: "ignored",
+    password: "ignored",
+    bigquery_dataset_id: "analytics",
+    bigquery_cred_file: "sa.json",
+  };
+  assert.deepEqual(validateForm(bqForm, "create"), {});
+  assert.deepEqual(buildCreatePayload(bqForm), {
+    name: "BQ",
+    db_type: "bigquery",
+    database: "my-project",
+    extra_params: { dataset_id: "analytics", cred_file_path: "sa.json" },
+  });
+
+  const oracle = buildCreatePayload({
+    ...emptyForm("oracle"),
+    name: "Ora",
+    database: "ORCL",
+    host: "ora.internal",
+    username: "reader",
+    oracle_sid: "XE",
+  });
+  assert.deepEqual(oracle.extra_params, { sid: "XE" });
+
+  const snow = buildCreatePayload({
+    ...emptyForm("snowflake"),
+    name: "Snow",
+    database: "DW",
+    host: "acct.snowflakecomputing.com",
+    username: "reader",
+    snowflake_warehouse: "COMPUTE_WH",
+    snowflake_role: "ANALYST",
+  });
+  assert.deepEqual(snow.extra_params, { warehouse: "COMPUTE_WH", role: "ANALYST" });
+
+  const hive = buildCreatePayload({
+    ...emptyForm("hive"),
+    name: "Hive",
+    database: "default",
+    host: "hive.internal",
+    hive_auth: "NOSASL",
+  });
+  assert.deepEqual(validateForm({ ...emptyForm("hive"), name: "Hive", database: "default", host: "hive.internal" }, "create"), {});
+  assert.deepEqual(hive.extra_params, { auth: "NOSASL" });
 });

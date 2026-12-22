@@ -1521,7 +1521,7 @@
     "noMatch": "Không có kết nối nào khớp từ khoá.",
     "empty": {
       "title": "Chưa có kết nối nào",
-      "body": "Thêm kết nối PostgreSQL, MySQL, SQLite, DuckDB hoặc MongoDB. Sau đó hỏi Agent AI, ví dụ: \"Lấy bảng concrete_train để huấn luyện dự đoán strength\"."
+      "body": "Thêm kết nối PostgreSQL, MySQL, SQLite, DuckDB, MongoDB, SQL Server, Oracle, ClickHouse, Trino, Hive, Snowflake, BigQuery hoặc Redshift để import bảng hoặc dùng với Agent AI."
     },
     "howItWorks": {
       "title": "Agent dùng kết nối như thế nào?",
@@ -1580,10 +1580,23 @@
       "port": "Port",
       "database": "Tên database",
       "databaseFile": "Tên file",
+      "projectId": "GCP Project ID",
       "username": "Tài khoản",
       "password": "Mật khẩu",
       "schema": "Schema (tuỳ chọn)",
       "schemaPlaceholder": "public",
+      "trustServerCertificate": "TrustServerCertificate (tuỳ chọn)",
+      "defaultOption": "Mặc định",
+      "enabledOption": "Bật",
+      "disabledOption": "Tắt",
+      "oracleSid": "Oracle SID (tuỳ chọn)",
+      "snowflakeWarehouse": "Snowflake Warehouse (tuỳ chọn)",
+      "snowflakeRole": "Snowflake Role (tuỳ chọn)",
+      "bigqueryDatasetId": "BigQuery Dataset ID (tuỳ chọn)",
+      "bigqueryCredFile": "File credential JSON (tuỳ chọn)",
+      "credFileHint": "Tên file JSON nằm trong thư mục nguồn dữ liệu trên server.",
+      "hiveAuth": "Chế độ xác thực Hive (tuỳ chọn)",
+      "importOnlyNote": "Loại database này hỗ trợ lưu kết nối, xem bảng và import bảng thành dataset (chưa hỗ trợ truy vấn SQL tự do qua Agent).",
       "description": "Mô tả (tuỳ chọn)",
       "descriptionPlaceholder": "Dữ liệu gì, dùng cho việc gì...",
       "keepCurrent": "Để trống = giữ nguyên",
@@ -1627,7 +1640,24 @@
       "omitted": "Đã ẩn bớt {count} cột.",
       "describeFailed": "Không đọc được bảng này.",
       "askAgent": "Hỏi Agent về bảng này",
-      "close": "Đóng"
+      "close": "Đóng",
+      "selectAll": "Chọn tối đa {max}",
+      "clearSelection": "Bỏ chọn",
+      "selectTable": "Chọn bảng {name}",
+      "maxTables": "Tối đa {max} bảng mỗi lượt nhập.",
+      "selectedTitle": "Bảng đã chọn ({count})",
+      "missingDatasetName": "Vui lòng nhập tên dataset cho mọi bảng đã chọn.",
+      "datasetNamePlaceholder": "Tên dataset...",
+      "datasetNameAria": "Tên dataset cho bảng {name}",
+      "importSelected": "Import đã chọn ({count})",
+      "importing": "Đang import...",
+      "importSuccess": "Đã import {count} bảng thành dataset.",
+      "importPartial": "Đã import {imported}/{total} bảng.",
+      "importFailed": "Không thể import bảng đã chọn."
+    },
+    "picker": {
+      "title": "Import từ database",
+      "description": "Chọn một kết nối đã lưu (dùng chung với Agent AI) hoặc thêm kết nối mới để xem và import nhiều bảng."
     },
     "agentPrompt": {
       "tables": "Trong kết nối database \"{name}\" có những bảng nào?",

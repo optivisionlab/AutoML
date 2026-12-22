@@ -24,6 +24,12 @@ from fastapi import status
 from sqlglot import exp
 
 # Local Libraries
+from src.adapters import (
+    DatabaseAdapterError,
+    DatabaseAdapterFactory,
+    DatabaseConfig,
+)
+from src.adapters.base import DatabaseConnectionError
 from src.adapters.mongodb import MongoSource
 from src.adapters.query_policy import MAX_SQL_LENGTH, UnsafeQueryError, validate_sql
 from src.adapters.query_runner import (
@@ -52,6 +58,7 @@ from src.core import exceptions
 from src.core.connection_crypto import ConnectionCryptoError, KEY_VERSION, decrypt_secret, encrypt_secret, ensure_configured
 from src.modules.database_connections.repository import ConnectionRepository
 from src.modules.database_connections.schemas import (
+    EXTRA_SQL_SOURCES,
     FILE_SOURCES,
     SERVER_SQL_SOURCES,
     ConnectionCreate,
@@ -60,8 +67,12 @@ from src.modules.database_connections.schemas import (
     DescribeRequest,
     ImportRequest,
     ImportResult,
+    ImportTablesRequest,
+    ImportTablesResult,
     PreviewResult,
+    TableImportFailure,
 )
+from src.modules.datasets.schemas import DatasetResponse
 from src.modules.datasets.service import DatasetService
 
 
@@ -154,12 +165,120 @@ def _allowed_sql_targets() -> dict[str, set[int | None]]:
     return targets
 
 
+# Default ports for all host-based SQL sources (core + extended SQLAlchemy adapters).
+ADAPTER_DEFAULT_PORTS: dict[str, int] = {
+    **DEFAULT_PORTS,
+    "mssql": 1433,
+    "oracle": 1521,
+    "clickhouse": 8123,
+    "trino": 8080,
+    "hive": 10000,
+    "redshift": 5439,
+    "snowflake": 443,
+}
+
+# Explicit allowlist of per-type extra connection options (never returned to clients).
+_ALLOWED_EXTRA_PARAMS: dict[str, set[str]] = {
+    "mssql": {"driver", "odbc_driver", "trust_server_certificate", "TrustServerCertificate"},
+    "oracle": {"sid", "service_name"},
+    "snowflake": {"account", "warehouse", "role", "schema"},
+    "bigquery": {"project_id", "dataset_id", "cred_file_path", "credentials_path"},
+    "hive": {"auth"},
+}
+
+_SCHEMA_SQL_SOURCES = {"postgres", "mssql", "oracle", "trino", "snowflake", "bigquery", "redshift"}
+_OPTIONAL_USER_SOURCES = {"clickhouse", "trino", "hive"}
+_DISPLAY_LABELS: dict[str, str] = {
+    "postgres": "PostgreSQL",
+    "mysql": "MySQL",
+    "mssql": "SQL Server (MSSQL)",
+    "oracle": "Oracle Database",
+    "clickhouse": "ClickHouse",
+    "trino": "Trino / Presto",
+    "hive": "Apache Hive",
+    "snowflake": "Snowflake",
+    "bigquery": "Google BigQuery",
+    "redshift": "Amazon Redshift",
+}
+
+
 def _sql_target_allowed(host: str, port: int | None, db_type: str) -> bool:
     ports = _allowed_sql_targets().get((host or "").strip().lower())
     if ports is None:
         return False
-    default = DEFAULT_PORTS[db_type]
+    default = ADAPTER_DEFAULT_PORTS[db_type]
     return (port or default) in {p or default for p in ports}
+
+
+def _normalize_bool_param(key: str, value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("true", "yes", "1"):
+            return True
+        if lowered in ("false", "no", "0"):
+            return False
+    raise _error(status.HTTP_400_BAD_REQUEST, f"Giá trị '{key}' phải là boolean.", "BAD_REQUEST")
+
+
+def _clean_extra_params(db_type: str, raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate and normalize optional per-driver parameters against an explicit allowlist."""
+    if not raw:
+        return {}
+    allowed = _ALLOWED_EXTRA_PARAMS.get(db_type)
+    if allowed is None:
+        raise _error(
+            status.HTTP_400_BAD_REQUEST,
+            f"Loại database '{db_type}' không hỗ trợ extra_params.",
+            "BAD_REQUEST",
+        )
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise _error(
+            status.HTTP_400_BAD_REQUEST,
+            f"Tuỳ chọn không được phép cho '{db_type}': {', '.join(unknown)}.",
+            "BAD_REQUEST",
+        )
+    cleaned: dict[str, Any] = {}
+    for key, value in raw.items():
+        if value is None:
+            continue
+        if not isinstance(value, (str, bool, int, float)):
+            raise _error(
+                status.HTTP_400_BAD_REQUEST,
+                f"Tuỳ chọn '{key}' phải là giá trị đơn.",
+                "BAD_REQUEST",
+            )
+        if key in ("trust_server_certificate", "TrustServerCertificate"):
+            cleaned["trust_server_certificate"] = _normalize_bool_param(key, value)
+            continue
+        text = str(value).strip()
+        if not text:
+            continue
+        if len(text) > 255:
+            raise _error(status.HTTP_400_BAD_REQUEST, f"Tuỳ chọn '{key}' quá dài.", "BAD_REQUEST")
+        if db_type == "bigquery" and key in ("cred_file_path", "credentials_path"):
+            try:
+                resolve_source_file(text, settings.DATABASE_SOURCES.FILES_DIR)
+            except SourceAccessError as error:
+                raise _error(status.HTTP_400_BAD_REQUEST, str(error), "SOURCE_ACCESS") from None
+        cleaned[key] = text
+    return cleaned
+
+
+def _cell_value(value: Any) -> Any:
+    """Convert NaN/NaT scalars to None without calling pd.isna on containers."""
+    if value is None or isinstance(value, (list, dict, tuple, set)):
+        return value
+    try:
+        return None if pd.isna(value) else value
+    except (TypeError, ValueError):
+        return value
+
+
+def _quote_sql_table(table: str, dialect: str) -> str:
+    return exp.to_identifier(str(table), quoted=True).sql(dialect=dialect)
 
 
 # Database / schema hệ thống: không phải dữ liệu người dùng, chứa tài khoản và cấu hình server.
@@ -298,10 +417,12 @@ class ConnectionService:
 
     @staticmethod
     def _validate_fields(doc: dict) -> None:
-        """Ràng buộc theo loại nguồn - chạy cả lúc tạo lẫn lúc sửa."""
-        if doc["db_type"] in FILE_SOURCES:
+        """Validate per-source constraints on both create and update."""
+        db_type = doc["db_type"]
+        extra = doc.get("extra_params") or {}
+        if db_type in FILE_SOURCES:
             if (doc.get("host") or doc.get("port") or doc.get("username") or doc.get("password_ciphertext")
-                    or doc.get("schema_name")):
+                    or doc.get("schema_name") or extra):
                 raise _error(status.HTTP_400_BAD_REQUEST,
                              "SQLite/DuckDB chỉ nhận tên file (database); không dùng host, port, tài khoản.",
                              "BAD_REQUEST")
@@ -309,35 +430,56 @@ class ConnectionService:
                 resolve_source_file(doc["database"], settings.DATABASE_SOURCES.FILES_DIR)
             except SourceAccessError as error:
                 raise _error(status.HTTP_400_BAD_REQUEST, str(error), "SOURCE_ACCESS") from None
-        elif doc["db_type"] in SERVER_SQL_SOURCES:
-            label = "PostgreSQL" if doc["db_type"] == "postgres" else "MySQL"
+        elif db_type == "bigquery":
+            if doc.get("host") or doc.get("port") or doc.get("username") or doc.get("password_ciphertext"):
+                raise _error(
+                    status.HTTP_400_BAD_REQUEST,
+                    "BigQuery không dùng host, port, username hoặc password; dùng database (project_id) và tuỳ chọn cred_file_path.",
+                    "BAD_REQUEST",
+                )
+            _clean_extra_params(db_type, extra)
+        elif db_type in SERVER_SQL_SOURCES or db_type in EXTRA_SQL_SOURCES:
+            label = _DISPLAY_LABELS.get(db_type, db_type)
             host = (doc.get("host") or "").strip().lower()
-            if not host or not doc.get("username"):
+            account = str(extra.get("account") or "").strip().lower() if db_type == "snowflake" else ""
+            if host and account and host != account:
+                raise _error(
+                    status.HTTP_400_BAD_REQUEST,
+                    "Snowflake host và extra_params.account phải giống nhau nếu khai cả hai.",
+                    "BAD_REQUEST",
+                )
+            target_host = host or account
+            if not target_host:
+                raise _error(status.HTTP_400_BAD_REQUEST, f"{label} cần host.", "BAD_REQUEST")
+            if db_type not in _OPTIONAL_USER_SOURCES and not doc.get("username"):
                 raise _error(status.HTTP_400_BAD_REQUEST, f"{label} cần host và username.", "BAD_REQUEST")
+            if doc.get("schema_name") and db_type not in _SCHEMA_SQL_SOURCES:
+                raise _error(
+                    status.HTTP_400_BAD_REQUEST,
+                    f"{label} không dùng schema_name (database chính là schema).",
+                    "BAD_REQUEST",
+                )
             if not _allowed_sql_targets():
                 raise _error(status.HTTP_400_BAD_REQUEST,
                              f"Nguồn {label} đang tắt: quản trị chưa khai DB_SOURCE_SQL_ALLOWED_HOSTS.", "SOURCE_ACCESS")
-            # So khớp NGUYÊN chuỗi host và cả port: "a,b" (nhiều host của libpq) hay "/run/postgresql"
-            # (socket) không lọt; host đúng nhưng port khác cũng bị chặn.
-            if not _sql_target_allowed(host, doc.get("port"), doc["db_type"]):
+            # Match full host string and port: prevents multi-host strings, sockets, and wrong-port SSRF.
+            if not _sql_target_allowed(target_host, doc.get("port"), db_type):
                 raise _error(status.HTTP_400_BAD_REQUEST,
-                             f"Host / port '{host}:{doc.get('port') or DEFAULT_PORTS[doc['db_type']]}' không nằm trong "
+                             f"Host / port '{target_host}:{doc.get('port') or ADAPTER_DEFAULT_PORTS[db_type]}' không nằm trong "
                              "DB_SOURCE_SQL_ALLOWED_HOSTS.", "SOURCE_ACCESS")
             database = doc["database"].lower()
             schema = (doc.get("schema_name") or "").lower()
-            if doc["db_type"] == "mysql":
-                if schema:
-                    raise _error(status.HTTP_400_BAD_REQUEST,
-                                 "MySQL không dùng schema_name (database chính là schema).", "BAD_REQUEST")
-                if database in _MYSQL_SYSTEM_DATABASES:
-                    raise _error(status.HTTP_400_BAD_REQUEST, "Không được kết nối database hệ thống của MySQL.",
-                                 "SOURCE_ACCESS")
-            elif database in _POSTGRES_SYSTEM_DATABASES or schema in _POSTGRES_SYSTEM_SCHEMAS or schema.startswith("pg_"):
+            if db_type == "mysql" and database in _MYSQL_SYSTEM_DATABASES:
+                raise _error(status.HTTP_400_BAD_REQUEST, "Không được kết nối database hệ thống của MySQL.",
+                             "SOURCE_ACCESS")
+            elif db_type == "postgres" and (
+                database in _POSTGRES_SYSTEM_DATABASES or schema in _POSTGRES_SYSTEM_SCHEMAS or schema.startswith("pg_")
+            ):
                 raise _error(status.HTTP_400_BAD_REQUEST, "Không được kết nối database / schema hệ thống của PostgreSQL.",
                              "SOURCE_ACCESS")
         else:
-            if doc.get("schema_name"):
-                raise _error(status.HTTP_400_BAD_REQUEST, "schema_name chỉ dùng cho PostgreSQL.", "BAD_REQUEST")
+            if doc.get("schema_name") or extra:
+                raise _error(status.HTTP_400_BAD_REQUEST, "MongoDB không dùng schema_name hoặc extra_params.", "BAD_REQUEST")
             host = (doc.get("host") or "").strip().lower()
             if not host:
                 raise _error(status.HTTP_400_BAD_REQUEST, "MongoDB cần host.", "BAD_REQUEST")
@@ -374,6 +516,7 @@ class ConnectionService:
             "port": payload.port,
             "username": payload.username or None,
             "schema_name": payload.schema_name or None,
+            "extra_params": _clean_extra_params(payload.db_type, payload.extra_params),
             "password_ciphertext": ciphertext,
             "key_version": KEY_VERSION,
             "description": payload.description,
@@ -406,6 +549,8 @@ class ConnectionService:
                 fields["key_version"] = KEY_VERSION
             except ConnectionCryptoError as error:
                 raise _error(status.HTTP_503_SERVICE_UNAVAILABLE, str(error), "FEATURE_DISABLED") from None
+        if payload.extra_params is not None:
+            fields["extra_params"] = _clean_extra_params(doc["db_type"], payload.extra_params)
         self._validate_fields({**doc, **fields})
         updated = await self.repo.update(connection_id, str(current_user["_id"]), fields, time.time())
         if not updated:
@@ -443,6 +588,54 @@ class ConnectionService:
             "database": doc["database"], "schema": doc.get("schema_name") or "public",
         }
 
+    @staticmethod
+    def _to_adapter_config(doc: dict) -> DatabaseConfig:
+        """Build DatabaseConfig for SQLAlchemy adapters, re-checking host allowlists and credential files."""
+        db_type = doc["db_type"]
+        extra = dict(doc.get("extra_params") or {})
+        host = (doc.get("host") or "").strip() or None
+        if db_type == "bigquery":
+            for key in ("cred_file_path", "credentials_path"):
+                if extra.get(key):
+                    extra[key] = str(resolve_source_file(str(extra[key]), settings.DATABASE_SOURCES.FILES_DIR))
+        else:
+            account = str(extra.get("account") or "").strip() if db_type == "snowflake" else ""
+            target_host = host or account
+            if not _sql_target_allowed(target_host, doc.get("port"), db_type):
+                raise SourceAccessError("Host / port của kết nối không còn nằm trong DB_SOURCE_SQL_ALLOWED_HOSTS.")
+        return DatabaseConfig(
+            db_type=db_type,
+            database=doc["database"],
+            host=host or "localhost",
+            port=doc.get("port"),
+            user=doc.get("username"),
+            password=decrypt_secret(doc.get("password_ciphertext")),
+            schema_name=doc.get("schema_name"),
+            connect_timeout=max(1, int(settings.DATABASE_SOURCES.QUERY_TIMEOUT_SECONDS)),
+            extra_params=extra,
+        )
+
+    @staticmethod
+    def _open_extra_adapter(doc: dict):
+        config = ConnectionService._to_adapter_config(doc)
+        try:
+            adapter = DatabaseAdapterFactory.create(config)
+            adapter.test_connection()
+            return adapter
+        except DatabaseConnectionError as error:
+            raise SourceAccessError(str(error)) from None
+        except DatabaseAdapterError as error:
+            raise QueryFailedError(str(error)) from None
+
+    @staticmethod
+    def _read_extra_table_df(adapter, table_name: str, limit: int) -> pd.DataFrame:
+        try:
+            return adapter.fetch_table_to_dataframe(table_name, limit=limit)
+        except DatabaseConnectionError as error:
+            raise SourceAccessError(str(error)) from None
+        except DatabaseAdapterError as error:
+            raise QueryFailedError(str(error)) from None
+
     def _tables_sync(self, doc: dict) -> list[str]:
         if doc["db_type"] == "sqlite":
             return sqlite_tables(self._path(doc))
@@ -450,6 +643,14 @@ class ConnectionService:
             return duckdb_tables(self._path(doc))
         if doc["db_type"] in SERVER_SQL_SOURCES:
             return server_tables(self._server(doc), settings.DATABASE_SOURCES.QUERY_TIMEOUT_SECONDS)
+        if doc["db_type"] in EXTRA_SQL_SOURCES:
+            adapter = self._open_extra_adapter(doc)
+            try:
+                return adapter.get_tables()
+            except DatabaseAdapterError as error:
+                raise SourceAccessError(str(error)) from None
+            finally:
+                adapter.dispose()
         with self._mongo(doc) as source:
             return source.list_tables()
 
@@ -461,12 +662,26 @@ class ConnectionService:
             return {"table": table, **info}
         if table not in tables:
             raise QueryFailedError(f"Bảng '{table}' không tồn tại trong kết nối này.")
+        if doc["db_type"] in EXTRA_SQL_SOURCES:
+            adapter = self._open_extra_adapter(doc)
+            try:
+                columns = adapter.get_table_schema(table).get("columns", [])
+                df = self._read_extra_table_df(adapter, table, sample_rows)
+            except DatabaseAdapterError as error:
+                raise QueryFailedError(str(error)) from None
+            finally:
+                adapter.dispose()
+            rows = [
+                {key: _cell_value(value) for key, value in row.items()}
+                for row in df.to_dict(orient="records")
+            ]
+            return {"table": table, "columns": columns, "rows": rows, "schema_inferred": False}
         if doc["db_type"] in SERVER_SQL_SOURCES:
             columns = server_columns(self._server(doc), table, settings.DATABASE_SOURCES.QUERY_TIMEOUT_SECONDS)
         else:
             path = self._path(doc)
             columns = sqlite_columns(path, table) if doc["db_type"] == "sqlite" else duckdb_columns(path, table)
-        # Bảng có cột tên quá dài / quá nhiều cột: metadata và dòng mẫu dùng CÙNG tập cột hiển thị được.
+        # Keep metadata and sample rows aligned when tables have too many or overly long column names.
         shown, sql = _sample_columns(columns, table, doc["db_type"])
         rows = self._execute_sync(doc, {"kind": "sql", "sql": sql, "params": {}}, sample_rows, tables)[0].rows if sql else []
         info = {"table": table, "columns": shown, "rows": rows, "schema_inferred": False}
@@ -479,6 +694,10 @@ class ConnectionService:
         """(kết quả, truy vấn chuẩn hoá để lưu). Truy vấn SQL luôn qua validate_sql với danh sách bảng thật."""
         timeout = settings.DATABASE_SOURCES.QUERY_TIMEOUT_SECONDS
         max_bytes = max_bytes or settings.DATABASE_SOURCES.PREVIEW_MAX_BYTES
+        if doc["db_type"] in EXTRA_SQL_SOURCES:
+            raise UnsafeQueryError(
+                f"Nguồn '{doc['db_type']}' chưa hỗ trợ truy vấn tự do (preview/SQL); hãy nhập dữ liệu theo bảng."
+            )
         if doc["db_type"] in FILE_SOURCES or doc["db_type"] in SERVER_SQL_SOURCES:
             if query.get("kind") != "sql":
                 raise UnsafeQueryError("Nguồn SQL chỉ nhận truy vấn kind='sql'.")
@@ -626,3 +845,147 @@ class ConnectionService:
             return ImportResult(**finished)
         finally:
             await self.repo.finish_preview_import(payload.preview_id, user_id, finished, token)
+
+    async def import_tables(
+        self,
+        current_user: dict,
+        connection_id: str,
+        payload: ImportTablesRequest,
+    ) -> ImportTablesResult:
+        """Import 1..50 tables or collections directly from a saved connection into datasets."""
+        doc = await self._get_doc(current_user, connection_id)
+        db_type = doc["db_type"]
+        sources = settings.DATABASE_SOURCES
+        cap = sources.IMPORT_MAX_ROWS
+        max_bytes = sources.IMPORT_MAX_BYTES
+        imported: list[DatasetResponse] = []
+        failed: list[TableImportFailure] = []
+
+        if db_type in EXTRA_SQL_SOURCES:
+            adapter = await self._run(self._open_extra_adapter, doc)
+            try:
+                for item in payload.tables:
+                    try:
+                        df = await self._run(self._read_extra_table_df, adapter, item.table_name, cap + 1)
+                        truncated = len(df) > cap
+                        if truncated and not payload.allow_truncated:
+                            raise _error(
+                                status.HTTP_409_CONFLICT,
+                                f"Bảng '{item.table_name}' vượt {cap} dòng; gửi allow_truncated=true để chỉ nhập {cap} dòng đầu.",
+                                "RESULT_TRUNCATED",
+                            )
+                        if truncated:
+                            df = df.iloc[:cap].copy()
+                        if df.empty:
+                            raise _error(
+                                status.HTTP_400_BAD_REQUEST,
+                                f"Bảng '{item.table_name}' rỗng - không có gì để nhập.",
+                                "BAD_REQUEST",
+                            )
+                        notes = (
+                            [f"Đã cắt: chỉ nhập {cap} dòng đầu theo đồng ý của người dùng."]
+                            if truncated
+                            else []
+                        )
+                        provenance = {
+                            "kind": "database_table",
+                            "connection_id": connection_id,
+                            "db_type": db_type,
+                            "table_name": item.table_name,
+                            "row_count": len(df),
+                            "columns": [str(c).strip() for c in df.columns],
+                            "truncated": truncated,
+                            "notes": notes,
+                            "imported_at": time.time(),
+                        }
+                        imported.append(
+                            await self.datasets.import_dataframe(
+                                current_user,
+                                df,
+                                item.data_name,
+                                item.description,
+                                provenance,
+                                public=item.public,
+                            )
+                        )
+                    except Exception as exc:
+                        failed.append(
+                            TableImportFailure(
+                                table_name=item.table_name,
+                                data_name=item.data_name,
+                                error=getattr(exc, "detail", None) or str(exc) or type(exc).__name__,
+                            )
+                        )
+            finally:
+                await asyncio.to_thread(adapter.dispose)
+        else:
+            tables = await self._run(self._tables_sync, doc)
+            for item in payload.tables:
+                try:
+                    if item.table_name not in tables:
+                        raise _error(
+                            status.HTTP_400_BAD_REQUEST,
+                            f"Bảng '{item.table_name}' không tồn tại trong kết nối này.",
+                            "QUERY_INVALID",
+                        )
+                    if db_type == "mongodb":
+                        query: dict[str, Any] = {
+                            "kind": "find",
+                            "collection": item.table_name,
+                            "filter": {},
+                            "projection": {},
+                            "sort": {},
+                        }
+                    else:
+                        query = {
+                            "kind": "sql",
+                            "sql": f"SELECT * FROM {_quote_sql_table(item.table_name, db_type)}",
+                            "params": {},
+                        }
+                    result, _ = await self._run(self._execute_sync, doc, query, cap, tables, max_bytes)
+                    if result.truncated and not payload.allow_truncated:
+                        raise _error(
+                            status.HTTP_409_CONFLICT,
+                            f"Bảng '{item.table_name}' vượt {cap} dòng; gửi allow_truncated=true để chỉ nhập {cap} dòng đầu.",
+                            "RESULT_TRUNCATED",
+                        )
+                    df, notes = frame_for_import(result.columns, result.rows)
+                    if result.truncated:
+                        notes.append(f"Đã cắt: chỉ nhập {cap} dòng đầu theo đồng ý của người dùng.")
+                    provenance = {
+                        "kind": "database_table",
+                        "connection_id": connection_id,
+                        "db_type": db_type,
+                        "table_name": item.table_name,
+                        "row_count": len(df),
+                        "columns": list(df.columns),
+                        "truncated": result.truncated,
+                        "notes": notes,
+                        "imported_at": time.time(),
+                    }
+                    imported.append(
+                        await self.datasets.import_dataframe(
+                            current_user,
+                            df,
+                            item.data_name,
+                            item.description,
+                            provenance,
+                            public=item.public,
+                        )
+                    )
+                except Exception as exc:
+                    failed.append(
+                        TableImportFailure(
+                            table_name=item.table_name,
+                            data_name=item.data_name,
+                            error=getattr(exc, "detail", None) or str(exc) or type(exc).__name__,
+                        )
+                    )
+
+        return ImportTablesResult(
+            imported=imported,
+            failed=failed,
+            total_requested=len(payload.tables),
+            total_imported=len(imported),
+            total_failed=len(failed),
+        )

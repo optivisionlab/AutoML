@@ -21,20 +21,12 @@ from fastapi import status, UploadFile
 # Local Libraries
 from src.core import exceptions, constants, search_space
 from src.shared import minio_service, backblaze_service
-from src.adapters import DatabaseAdapterError, DatabaseConfig, DatabaseAdapterFactory
 from src.modules.datasets.schemas import (
     DatasetResponse,
     DatasetAdminResponse,
     DatasetCreate,
     DataTypeEnum,
     DatasetUpdate,
-    DatabaseConnection,
-    TableInfoRequest,
-    ImportTableRequest,
-    TableImportItem,
-    ImportMultipleTablesRequest,
-    TableImportFailure,
-    ImportMultipleTablesResponse,
     ProblemMetricsResponse
 )
 from src.modules.datasets.repository import DatasetRepository
@@ -645,107 +637,6 @@ class DatasetService:
     """
     External Database Import
     """
-    @staticmethod
-    def _list_database_tables(config: DatabaseConfig) -> list[str]:
-        with DatabaseAdapterFactory.create(config) as adapter:
-            adapter.test_connection()
-            return adapter.get_tables()
-
-    @staticmethod
-    def _dataframe_to_parquet_bytes(df: pd.DataFrame, table_name: str) -> io.BytesIO:
-        if df.empty:
-            raise ValueError(f"Table '{table_name}' is empty.")
-
-        df.columns = df.columns.astype(str).str.strip()
-        buffer = io.BytesIO()
-        df.to_parquet(buffer, index=False)
-        buffer.seek(0)
-        return buffer
-
-    @staticmethod
-    def _read_database_table_info(config: DatabaseConfig, table_name: str, limit: int) -> dict[str, Any]:
-        with DatabaseAdapterFactory.create(config) as adapter:
-            df = adapter.fetch_table_to_dataframe(table_name, limit=limit)
-            columns = adapter.get_table_schema(table_name).get("columns", [])
-
-        # NaN / NaT / None are not JSON serializable
-        preview = [
-            {key: (None if pd.isna(value) else value) for key, value in row.items()}
-            for row in df.to_dict(orient="records")
-        ]
-        return {
-            "table_name": table_name,
-            "columns": columns,
-            "preview_data": preview,
-            "preview_count": len(preview),
-        }
-
-    @staticmethod
-    def _read_database_table_to_parquet(config: DatabaseConfig, table_name: str, limit: int) -> io.BytesIO:
-        with DatabaseAdapterFactory.create(config) as adapter:
-            df = adapter.fetch_table_to_dataframe(table_name, limit=limit)
-        return DatasetService._dataframe_to_parquet_bytes(df, table_name)
-
-    @staticmethod
-    def _open_verified_adapter(config: DatabaseConfig):
-        adapter = DatabaseAdapterFactory.create(config)
-        try:
-            adapter.test_connection()
-            return adapter
-        except Exception:
-            adapter.dispose()
-            raise
-
-    @staticmethod
-    def _read_adapter_table_to_parquet(adapter, table_name: str, limit: int) -> io.BytesIO:
-        return DatasetService._dataframe_to_parquet_bytes(
-            adapter.fetch_table_to_dataframe(table_name, limit=limit),
-            table_name,
-        )
-
-    @staticmethod
-    async def _run_database_call(func, *args) -> Any:
-        """
-        Run a blocking SQLAlchemy call off the event loop and map adapter errors to HTTP 400
-        """
-        try:
-            return await asyncio.to_thread(func, *args)
-        except (DatabaseAdapterError, ValueError) as e:
-            raise exceptions.CustomException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=str(e),
-                error_code=constants.ErrorCode.BAD_REQUEST
-            )
-
-    async def connect_database(self, payload: DatabaseConnection) -> list[str]:
-        return await self._run_database_call(
-            self._list_database_tables,
-            payload.to_config()
-        )
-
-    async def get_database_table_info(self, payload: TableInfoRequest) -> dict[str, Any]:
-        return await self._run_database_call(
-            self._read_database_table_info,
-            payload.to_config(),
-            payload.table_name,
-            payload.limit
-        )
-
-    async def import_database_table(self, current_user: dict, payload: ImportTableRequest, limit: int = 50000) -> DatasetResponse:
-        parquet_buffer = await self._run_database_call(
-            self._read_database_table_to_parquet,
-            payload.to_config(),
-            payload.table_name,
-            limit
-        )
-        return await self._persist_parquet_dataset(
-            current_user=current_user,
-            parquet_buffer=parquet_buffer,
-            data_name=payload.data_name,
-            description=payload.description,
-            public=payload.public,
-        )
-
     async def _persist_parquet_dataset(
         self,
         current_user: dict,
@@ -820,68 +711,6 @@ class DatasetService:
 
         return DatasetResponse(**inserted_doc)
 
-    async def import_database_tables(
-        self,
-        current_user: dict,
-        payload: ImportMultipleTablesRequest,
-        limit: int = 50000,
-    ) -> ImportMultipleTablesResponse:
-        adapter = await self._run_database_call(
-            self._open_verified_adapter,
-            payload.to_config(),
-        )
-        imported: list[DatasetResponse] = []
-        failed: list[TableImportFailure] = []
-        try:
-            for item in payload.tables:
-                try:
-                    buffer = await asyncio.to_thread(
-                        self._read_adapter_table_to_parquet,
-                        adapter,
-                        item.table_name,
-                        limit,
-                    )
-                except Exception as exc:
-                    failed.append(
-                        TableImportFailure(
-                            table_name=item.table_name,
-                            data_name=item.data_name,
-                            error=str(exc) or type(exc).__name__,
-                        )
-                    )
-                    continue
-
-                try:
-                    imported.append(
-                        await self._persist_parquet_dataset(
-                            current_user=current_user,
-                            parquet_buffer=buffer,
-                            data_name=item.data_name,
-                            description=item.description,
-                            public=item.public,
-                        )
-                    )
-                except Exception as exc:
-                    failed.append(
-                        TableImportFailure(
-                            table_name=item.table_name,
-                            data_name=item.data_name,
-                            error=getattr(exc, "detail", None) or str(exc) or type(exc).__name__,
-                        )
-                    )
-                finally:
-                    buffer.close()
-        finally:
-            await asyncio.to_thread(adapter.dispose)
-
-        return ImportMultipleTablesResponse(
-            imported=imported,
-            failed=failed,
-            total_requested=len(payload.tables),
-            total_imported=len(imported),
-            total_failed=len(failed),
-        )
-
     async def find_dataset(self, dataset_id: str) -> DatasetResponse | None:
         """Dataset theo _id (đối soát lần nhập trước) - None nếu chưa có."""
         try:
@@ -901,8 +730,9 @@ class DatasetService:
         description: str | None,
         provenance: dict | None = None,
         dataset_id: str | None = None,
+        public: bool = False,
     ) -> DatasetResponse:
-        """Kết quả truy vấn (DataFrame) -> dataset riêng tư của người dùng (luôn private)."""
+        """Persist a DataFrame (query preview or table import) as a user dataset."""
         if df.empty:
             raise exceptions.CustomException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -912,17 +742,20 @@ class DatasetService:
         df = df.copy()
         df.columns = df.columns.astype(str).str.strip()
         buffer = io.BytesIO()
-        await asyncio.to_thread(df.to_parquet, buffer, index=False)
-        buffer.seek(0)
-        return await self._persist_parquet_dataset(
-            current_user=current_user,
-            parquet_buffer=buffer,
-            data_name=data_name,
-            description=description,
-            public=False,
-            provenance=provenance,
-            dataset_id=ObjectId(dataset_id) if dataset_id else None,
-        )
+        try:
+            await asyncio.to_thread(df.to_parquet, buffer, index=False)
+            buffer.seek(0)
+            return await self._persist_parquet_dataset(
+                current_user=current_user,
+                parquet_buffer=buffer,
+                data_name=data_name,
+                description=description,
+                public=public,
+                provenance=provenance,
+                dataset_id=ObjectId(dataset_id) if dataset_id else None,
+            )
+        finally:
+            buffer.close()
 
     """
     Create Metadata Of Job

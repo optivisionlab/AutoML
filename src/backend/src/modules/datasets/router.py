@@ -16,11 +16,6 @@ from src.modules.datasets.schemas import (
     DatasetCreate,
     DatasetUpdate,
     TrainingConfig,
-    DatabaseConnection,
-    TableInfoRequest,
-    ImportTableRequest,
-    ImportMultipleTablesRequest,
-    ImportMultipleTablesResponse
 )
 from src.modules.datasets.service import DatasetService
 from src.modules.datasets.repository import DatasetRepository
@@ -130,62 +125,6 @@ async def get_all_datasets_for_admin(
         message="Successfully retrieved all datasets for administration",
         data=datasets,
         meta=responses.PaginationMeta(**meta)
-    )
-
-
-@router.post("/database/connect", response_model=responses.BaseResponse[dict])
-async def connect_database(
-    payload: DatabaseConnection,
-    current_user: dict = Depends(dependencies.get_current_user),
-    service: DatasetService = Depends(get_dataset_service)
-):
-    tables = await service.connect_database(payload)
-
-    return responses.BaseResponse(
-        message="Database connection successful",
-        data={"tables": tables}
-    )
-
-
-@router.post("/database/table-info", response_model=responses.BaseResponse[dict])
-async def get_database_table_info(
-    payload: TableInfoRequest,
-    current_user: dict = Depends(dependencies.get_current_user),
-    service: DatasetService = Depends(get_dataset_service)
-):
-    info = await service.get_database_table_info(payload)
-
-    return responses.BaseResponse(
-        message=f"Successfully retrieved information of table '{payload.table_name}'",
-        data=info
-    )
-
-
-@router.post("/database/import", response_model=responses.BaseResponse[DatasetResponse])
-async def import_database_table(
-    payload: ImportTableRequest,
-    current_user: dict = Depends(dependencies.get_current_user),
-    service: DatasetService = Depends(get_dataset_service)
-):
-    dataset = await service.import_database_table(current_user=current_user, payload=payload)
-
-    return responses.BaseResponse(
-        message=f"Table '{payload.table_name}' imported successfully",
-        data=dataset
-    )
-
-
-@router.post("/database/import-multiple", response_model=responses.BaseResponse[ImportMultipleTablesResponse])
-async def import_database_tables(
-    payload: ImportMultipleTablesRequest,
-    current_user: dict = Depends(dependencies.get_current_user),
-    service: DatasetService = Depends(get_dataset_service)
-):
-    result = await service.import_database_tables(current_user=current_user, payload=payload)
-
-    return responses.BaseResponse(
-        message=f"Imported {result.total_imported} of {result.total_requested} tables",
-        data=result
     )
 
 

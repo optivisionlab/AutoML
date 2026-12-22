@@ -1521,7 +1521,7 @@
     "noMatch": "No connection matches your search.",
     "empty": {
       "title": "No connections yet",
-      "body": "Add a PostgreSQL, MySQL, SQLite, DuckDB or MongoDB connection, then ask the AI Agent, e.g. \"Load table concrete_train and train a model to predict strength\"."
+      "body": "Add a PostgreSQL, MySQL, SQLite, DuckDB, MongoDB, SQL Server, Oracle, ClickHouse, Trino, Hive, Snowflake, BigQuery or Redshift connection to import tables or use with the AI Agent."
     },
     "howItWorks": {
       "title": "How does the Agent use a connection?",
@@ -1580,10 +1580,23 @@
       "port": "Port",
       "database": "Database name",
       "databaseFile": "File name",
+      "projectId": "GCP Project ID",
       "username": "User",
       "password": "Password",
       "schema": "Schema (optional)",
       "schemaPlaceholder": "public",
+      "trustServerCertificate": "TrustServerCertificate (optional)",
+      "defaultOption": "Default",
+      "enabledOption": "Enabled",
+      "disabledOption": "Disabled",
+      "oracleSid": "Oracle SID (optional)",
+      "snowflakeWarehouse": "Snowflake Warehouse (optional)",
+      "snowflakeRole": "Snowflake Role (optional)",
+      "bigqueryDatasetId": "BigQuery Dataset ID (optional)",
+      "bigqueryCredFile": "Credential JSON file (optional)",
+      "credFileHint": "Name of a JSON file in the server data-source folder.",
+      "hiveAuth": "Hive auth mode (optional)",
+      "importOnlyNote": "This database type supports saved connections, browsing tables, and importing tables as datasets (free-form SQL preview via Agent is not yet enabled).",
       "description": "Description (optional)",
       "descriptionPlaceholder": "What data, what for...",
       "keepCurrent": "Empty = keep current value",
@@ -1627,7 +1640,24 @@
       "omitted": "{count} columns hidden.",
       "describeFailed": "Could not read this table.",
       "askAgent": "Ask the Agent about this table",
-      "close": "Close"
+      "close": "Close",
+      "selectAll": "Select up to {max}",
+      "clearSelection": "Clear selection",
+      "selectTable": "Select table {name}",
+      "maxTables": "Maximum {max} tables per import batch.",
+      "selectedTitle": "Selected tables ({count})",
+      "missingDatasetName": "Enter a dataset name for every selected table.",
+      "datasetNamePlaceholder": "Dataset name...",
+      "datasetNameAria": "Dataset name for table {name}",
+      "importSelected": "Import selected ({count})",
+      "importing": "Importing...",
+      "importSuccess": "Imported {count} tables as datasets.",
+      "importPartial": "Imported {imported}/{total} tables.",
+      "importFailed": "Could not import selected tables."
+    },
+    "picker": {
+      "title": "Import from database",
+      "description": "Pick a saved connection (shared with the AI Agent) or create a new one to browse and batch-import tables."
     },
     "agentPrompt": {
       "tables": "Which tables are in the database connection \"{name}\"?",

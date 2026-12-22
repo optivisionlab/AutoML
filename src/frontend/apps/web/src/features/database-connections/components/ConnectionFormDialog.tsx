@@ -123,9 +123,15 @@ export default function ConnectionFormDialog({ open, onOpenChange, connection, o
       if (connection) {
         const payload = buildUpdatePayload(form, connection.description);
         const saved = await updateConnection({ id: connection.id, payload }).unwrap();
-        const connectionChanged = ["database", "host", "port", "username", "password", "schema_name"].some(
-          (key) => key in payload,
-        );
+        const connectionChanged = [
+          "database",
+          "host",
+          "port",
+          "username",
+          "password",
+          "schema_name",
+          "extra_params",
+        ].some((key) => key in payload);
         onSaved({ connection: saved, created: false, connectionChanged });
       } else {
         const saved = await createConnection(buildCreatePayload(form)).unwrap();
@@ -206,7 +212,7 @@ export default function ConnectionFormDialog({ open, onOpenChange, connection, o
                 {fieldError("name")}
               </div>
 
-              {config.kind !== "file" && (
+              {config.kind !== "file" && config.kind !== "cloud" && (
                 <>
                   <div className="automl-dialog-field">
                     <Label htmlFor={fieldId("host")}>
@@ -249,7 +255,11 @@ export default function ConnectionFormDialog({ open, onOpenChange, connection, o
 
               <div className={config.kind === "file" ? "automl-dialog-field md:col-span-2" : "automl-dialog-field"}>
                 <Label htmlFor={fieldId("database")}>
-                  {config.kind === "file" ? t("form.databaseFile") : t("form.database")}
+                  {config.kind === "file"
+                    ? t("form.databaseFile")
+                    : form.db_type === "bigquery"
+                      ? t("form.projectId")
+                      : t("form.database")}
                   {mode === "create" && <span className="ml-1 text-destructive">*</span>}
                 </Label>
                 <Input
@@ -270,7 +280,7 @@ export default function ConnectionFormDialog({ open, onOpenChange, connection, o
                 {config.kind === "file" && <p className="automl-dialog-helper text-xs">{t("form.fileHint")}</p>}
               </div>
 
-              {config.kind !== "file" && (
+              {config.kind !== "file" && config.kind !== "cloud" && (
                 <>
                   <div className="automl-dialog-field">
                     <Label htmlFor={fieldId("username")}>
@@ -306,27 +316,148 @@ export default function ConnectionFormDialog({ open, onOpenChange, connection, o
                       autoComplete="new-password"
                     />
                   </div>
-
-                  {config.hasSchema && (
-                    <div className="automl-dialog-field">
-                      <Label htmlFor={fieldId("schema")}>{t("form.schema")}</Label>
-                      <Input
-                        id={fieldId("schema")}
-                        name={`db-schema-${uid}`}
-                        className="automl-dialog-input"
-                        value={form.schema_name}
-                        placeholder={keepHint ?? t("form.schemaPlaceholder")}
-                        aria-invalid={!!errors.schema_name}
-                        aria-describedby={describedBy("schema_name")}
-                        onChange={(e) => update("schema_name", e.target.value)}
-                        {...secretInputProps}
-                      />
-                      {fieldError("schema_name")}
-                    </div>
-                  )}
-
-                  <p className="automl-dialog-helper text-xs md:col-span-2">{t("form.dockerHint")}</p>
                 </>
+              )}
+
+              {config.hasSchema && (
+                <div className="automl-dialog-field">
+                  <Label htmlFor={fieldId("schema")}>{t("form.schema")}</Label>
+                  <Input
+                    id={fieldId("schema")}
+                    name={`db-schema-${uid}`}
+                    className="automl-dialog-input"
+                    value={form.schema_name}
+                    placeholder={keepHint ?? t("form.schemaPlaceholder")}
+                    aria-invalid={!!errors.schema_name}
+                    aria-describedby={describedBy("schema_name")}
+                    onChange={(e) => update("schema_name", e.target.value)}
+                    {...secretInputProps}
+                  />
+                  {fieldError("schema_name")}
+                </div>
+              )}
+
+              {form.db_type === "mssql" && (
+                <div className="automl-dialog-field">
+                  <Label htmlFor={fieldId("trust_server_certificate")}>{t("form.trustServerCertificate")}</Label>
+                  <select
+                    id={fieldId("trust_server_certificate")}
+                    value={form.trust_server_certificate}
+                    onChange={(e) =>
+                      update("trust_server_certificate", e.target.value as "" | "true" | "false")
+                    }
+                    className="automl-dialog-input w-full"
+                  >
+                    <option value="">{mode === "edit" ? t("form.keepCurrent") : t("form.defaultOption")}</option>
+                    <option value="true">{t("form.enabledOption")}</option>
+                    <option value="false">{t("form.disabledOption")}</option>
+                  </select>
+                </div>
+              )}
+
+              {form.db_type === "oracle" && (
+                <div className="automl-dialog-field">
+                  <Label htmlFor={fieldId("oracle_sid")}>{t("form.oracleSid")}</Label>
+                  <Input
+                    id={fieldId("oracle_sid")}
+                    className="automl-dialog-input"
+                    value={form.oracle_sid}
+                    maxLength={LIMITS.extraParam}
+                    placeholder={keepHint ?? "XE / ORCL"}
+                    onChange={(e) => update("oracle_sid", e.target.value)}
+                    {...secretInputProps}
+                  />
+                  {fieldError("oracle_sid")}
+                </div>
+              )}
+
+              {form.db_type === "snowflake" && (
+                <>
+                  <div className="automl-dialog-field">
+                    <Label htmlFor={fieldId("snowflake_warehouse")}>{t("form.snowflakeWarehouse")}</Label>
+                    <Input
+                      id={fieldId("snowflake_warehouse")}
+                      className="automl-dialog-input"
+                      value={form.snowflake_warehouse}
+                      maxLength={LIMITS.extraParam}
+                      placeholder={keepHint ?? "COMPUTE_WH"}
+                      onChange={(e) => update("snowflake_warehouse", e.target.value)}
+                      {...secretInputProps}
+                    />
+                    {fieldError("snowflake_warehouse")}
+                  </div>
+                  <div className="automl-dialog-field">
+                    <Label htmlFor={fieldId("snowflake_role")}>{t("form.snowflakeRole")}</Label>
+                    <Input
+                      id={fieldId("snowflake_role")}
+                      className="automl-dialog-input"
+                      value={form.snowflake_role}
+                      maxLength={LIMITS.extraParam}
+                      placeholder={keepHint ?? "PUBLIC"}
+                      onChange={(e) => update("snowflake_role", e.target.value)}
+                      {...secretInputProps}
+                    />
+                    {fieldError("snowflake_role")}
+                  </div>
+                </>
+              )}
+
+              {form.db_type === "bigquery" && (
+                <>
+                  <div className="automl-dialog-field">
+                    <Label htmlFor={fieldId("bigquery_dataset_id")}>{t("form.bigqueryDatasetId")}</Label>
+                    <Input
+                      id={fieldId("bigquery_dataset_id")}
+                      className="automl-dialog-input"
+                      value={form.bigquery_dataset_id}
+                      maxLength={LIMITS.extraParam}
+                      placeholder={keepHint ?? "my_dataset"}
+                      onChange={(e) => update("bigquery_dataset_id", e.target.value)}
+                      {...secretInputProps}
+                    />
+                    {fieldError("bigquery_dataset_id")}
+                  </div>
+                  <div className="automl-dialog-field">
+                    <Label htmlFor={fieldId("bigquery_cred_file")}>{t("form.bigqueryCredFile")}</Label>
+                    <Input
+                      id={fieldId("bigquery_cred_file")}
+                      className="automl-dialog-input"
+                      value={form.bigquery_cred_file}
+                      maxLength={LIMITS.extraParam}
+                      placeholder={keepHint ?? "service-account.json"}
+                      onChange={(e) => update("bigquery_cred_file", e.target.value)}
+                      {...secretInputProps}
+                    />
+                    {fieldError("bigquery_cred_file")}
+                    <p className="automl-dialog-helper text-xs">{t("form.credFileHint")}</p>
+                  </div>
+                </>
+              )}
+
+              {form.db_type === "hive" && (
+                <div className="automl-dialog-field">
+                  <Label htmlFor={fieldId("hive_auth")}>{t("form.hiveAuth")}</Label>
+                  <Input
+                    id={fieldId("hive_auth")}
+                    className="automl-dialog-input"
+                    value={form.hive_auth}
+                    maxLength={LIMITS.extraParam}
+                    placeholder={keepHint ?? "NOSASL / LDAP"}
+                    onChange={(e) => update("hive_auth", e.target.value)}
+                    {...secretInputProps}
+                  />
+                  {fieldError("hive_auth")}
+                </div>
+              )}
+
+              {config.kind !== "file" && config.kind !== "cloud" && (
+                <p className="automl-dialog-helper text-xs md:col-span-2">{t("form.dockerHint")}</p>
+              )}
+
+              {!config.supportsFreeQuery && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 md:col-span-2">
+                  {t("form.importOnlyNote")}
+                </p>
               )}
 
               <div className="automl-dialog-field md:col-span-2">
