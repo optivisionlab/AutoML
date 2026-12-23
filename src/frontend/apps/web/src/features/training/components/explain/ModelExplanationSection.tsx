@@ -60,6 +60,7 @@ const NEGLIGIBLE_SHARE = 0.02;
 const PREVIEW_ROWS = 50;
 const SAMPLE_ROWS = 5;
 const MAX_CHOICES = 30;
+const MOCK_COLUMNS = Object.keys(mockExplainRecord);
 
 const nodeErrorMessage = (error: unknown): string | null => {
   if (!error) return null;
@@ -378,7 +379,7 @@ export function ModelExplanationSection({
 }: ModelExplanationSectionProps) {
   const usingMock = !explainNode && XAI_MOCK_ENABLED;
   const node = explainNode ?? (usingMock ? mockExplainNode : undefined);
-  const columns = usingMock ? Object.keys(mockExplainRecord) : featureNames;
+  const columns = usingMock ? MOCK_COLUMNS : featureNames;
 
   // Real rows of the job's dataset, so the user can explain a prediction without typing every column
   const { data: preview } = useGetDatasetDataPreviewQuery(
@@ -405,7 +406,18 @@ export function ModelExplanationSection({
 
   // Fill the form with the first real row once it arrives, unless the user already changed something
   useEffect(() => {
-    if (!edited && sampleRows.length > 0) setFormValues(toForm(sampleRows[0], columns));
+    if (edited || sampleRows.length === 0) return;
+    const next = toForm(sampleRows[0], columns);
+    setFormValues((prev) => {
+      const nextKeys = Object.keys(next);
+      if (
+        nextKeys.length === Object.keys(prev).length &&
+        nextKeys.every((key) => prev[key] === next[key])
+      ) {
+        return prev;
+      }
+      return next;
+    });
   }, [sampleRows, edited, columns]);
 
   const useSampleRow = () => {
