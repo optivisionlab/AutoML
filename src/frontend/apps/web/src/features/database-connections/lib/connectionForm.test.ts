@@ -17,6 +17,8 @@ import {
   columnLabel,
   emptyForm,
   formatCell,
+  initialForm,
+  isFormDirty,
   supportsFreeQuery,
   validateForm,
   type ConnectionFormState,
@@ -200,4 +202,24 @@ test("extra_params cho MSSQL, BigQuery, Oracle, Snowflake, Hive", () => {
   });
   assert.deepEqual(validateForm({ ...emptyForm("hive"), name: "Hive", database: "default", host: "hive.internal" }, "create"), {});
   assert.deepEqual(hive.extra_params, { auth: "NOSASL" });
+});
+
+test("isFormDirty: đổi loại hoặc gõ rồi xoá thì không tính là chưa lưu", () => {
+  const form = emptyForm("postgres");
+  assert.equal(isFormDirty(form), false);
+  assert.equal(isFormDirty(changeType(form, "mysql")), false);
+  assert.equal(isFormDirty({ ...form, port: "" }), false);
+  assert.equal(isFormDirty({ ...form, name: "Bench" }), true);
+  assert.equal(isFormDirty({ ...form, password: " " }), true);
+  assert.equal(isFormDirty({ ...form, port: "5433" }), true);
+  assert.equal(isFormDirty(changeType({ ...form, name: "Bench" }, "mysql")), true);
+});
+
+test("isFormDirty: sửa kết nối cũ so với giá trị đã lưu", () => {
+  const saved = { db_type: "mysql", name: "Bench", description: null };
+  const form = initialForm(saved);
+  assert.equal(form.port, "");
+  assert.equal(isFormDirty(form, saved), false);
+  assert.equal(isFormDirty({ ...form, host: "db" }, saved), true);
+  assert.equal(isFormDirty({ ...form, name: "Bench 2" }, saved), true);
 });

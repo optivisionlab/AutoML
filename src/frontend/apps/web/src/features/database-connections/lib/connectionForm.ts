@@ -245,6 +245,30 @@ export const emptyForm = (dbType: ConnectionType = "postgres"): ConnectionFormSt
   hive_auth: "",
 });
 
+type SavedConnection = { db_type: string; name: string; description?: string | null };
+
+/** Starting form. Edit: connection fields stay blank, port included (the backend never returns stored values). */
+export const initialForm = (connection?: SavedConnection | null): ConnectionFormState => {
+  if (!connection) return emptyForm("postgres");
+  return {
+    ...emptyForm(isConnectionType(connection.db_type) ? connection.db_type : "postgres"),
+    port: "",
+    name: connection.name,
+    description: connection.description ?? "",
+  };
+};
+
+/**
+ * Would closing the form lose anything the user typed? Compared with the starting values of the SELECTED type, so
+ * switching type alone is clean; a cleared port counts as untouched.
+ */
+export const isFormDirty = (form: ConnectionFormState, connection?: SavedConnection | null): boolean => {
+  const start = connection ? initialForm(connection) : emptyForm(form.db_type);
+  return (Object.keys(start) as (keyof ConnectionFormState)[]).some(
+    (key) => form[key] !== start[key] && !(key === "port" && !form.port),
+  );
+};
+
 /** Preserve name/description when switching type; reset incompatible fields. */
 export const changeType = (
   form: ConnectionFormState,

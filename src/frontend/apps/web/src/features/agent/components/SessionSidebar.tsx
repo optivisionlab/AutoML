@@ -60,6 +60,8 @@ interface Props {
   /** Ngăn kéo trên màn nhỏ (dưới lg). */
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
+  /** Vùng thao tác đang mở: thanh bên nhường chỗ ở mọi cỡ màn hình, danh sách mở bằng ngăn kéo. */
+  drawerOnly?: boolean;
 }
 
 type Status = SessionListStatus;
@@ -81,6 +83,7 @@ export default function SessionSidebar({
   newChatDisabled,
   mobileOpen,
   onMobileOpenChange,
+  drawerOnly = false,
 }: Props) {
   const t = useTranslations("Agent.sessions");
   const [items, setItems] = useState<SessionSummary[]>([]);
@@ -521,14 +524,15 @@ export default function SessionSidebar({
       <aside
         aria-label={t("label")}
         className={cn(
-          "hidden shrink-0 overflow-hidden border-r border-border/70 bg-muted/25 transition-[width] duration-200 dark:bg-muted/15 lg:block",
+          "hidden shrink-0 overflow-hidden border-r border-border/70 bg-muted/25 transition-[width] duration-200 dark:bg-muted/15",
+          !drawerOnly && "lg:block",
           collapsed ? "w-[52px]" : "w-[260px]",
         )}
       >
         {collapsed ? collapsedRail : renderExpanded(false)}
       </aside>
       <Sheet open={mobileOpen} onOpenChange={onMobileOpenChange}>
-        <SheetContent side="left" className="w-full max-w-[300px] bg-automl-surface p-0 sm:max-w-[300px] lg:hidden [&>button]:hidden">
+        <SheetContent side="left" className={cn("w-full max-w-[300px] bg-automl-surface p-0 sm:max-w-[300px] [&>button]:hidden", !drawerOnly && "lg:hidden")}>
           <SheetHeader className="sr-only">
             <SheetTitle>{t("title")}</SheetTitle>
             <SheetDescription>{t("label")}</SheetDescription>

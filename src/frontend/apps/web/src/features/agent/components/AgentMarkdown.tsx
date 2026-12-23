@@ -79,16 +79,18 @@ const components: Components = {
   h3: ({ children }) => <p className="mb-1 mt-3 text-sm font-semibold first:mt-0">{children}</p>,
   h4: ({ children }) => <p className="mb-1 mt-2.5 text-sm font-semibold first:mt-0">{children}</p>,
   strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="agent-focus rounded font-medium text-agent-primary-strong underline decoration-agent-primary/40 underline-offset-2 transition-colors hover:decoration-agent-primary"
-    >
-      {children}
-    </a>
-  ),
+  // Màn hình trong ứng dụng mở bằng thẻ cạnh khung chat. Link nội bộ chỉ còn do LLM chép lại từ câu trả lời cũ: ẩn đi.
+  a: ({ href, children }) =>
+    href?.startsWith("/") ? null : (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="agent-focus rounded font-medium text-agent-primary-strong underline decoration-agent-primary/40 underline-offset-2 transition-colors hover:decoration-agent-primary"
+      >
+        {children}
+      </a>
+    ),
   // Không tải ảnh từ host bất kỳ: kênh rò rỉ dữ liệu không cần click.
   img: ({ alt }) => <MarkdownImage alt={alt} />,
   hr: () => <hr className="my-4 border-border/70" />,

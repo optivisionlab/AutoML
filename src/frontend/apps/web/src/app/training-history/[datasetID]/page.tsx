@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useDispatch } from "react-redux";
 import {
   AlertCircle,
   AlertTriangle,
@@ -54,7 +53,7 @@ import {
   ModelDetailModal,
   type ModelDetailData,
 } from "@/features/training/components/modal/ModelDetailModal";
-import { usePipelineRealtime } from "@/features/training/hooks/usePipelineRealtime";
+import { useJobPipeline } from "@/features/training/hooks/useJobPipeline";
 import {
   buildProgressMapFromPipeline,
   formatPipelineValue,
@@ -68,7 +67,6 @@ import {
   isJobRunning,
   isJobTerminal,
   normalizeNodeStatus,
-  normalizePipelineFromJob,
   resolveModelBestParams,
   resolveModelHoldoutScores,
   resolveModelScores,
@@ -77,9 +75,8 @@ import {
 } from "@/features/training/utils/pipelineGraphBuilder";
 import {
   useCancelTrainingJobMutation,
-  useGetJobDetailQuery,
 } from "@/core/api/jobApi";
-import { baseApi, getApiErrorMessage } from "@/core/api/baseApi";
+import { getApiErrorMessage } from "@/core/api/baseApi";
 import { useToast } from "@/shared/hooks/use-toast";
 
 import {
@@ -90,7 +87,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/shared/components/ui/table";
-import type { ModelTrialDetail, PipelineData } from "@automl/domain";
+import type { ModelTrialDetail } from "@automl/domain";
 import { cn } from "@/shared/lib/utils";
 
 const CHART_COLORS = ["#2563eb", "#10b981", "#f59e0b", "#8b5cf6", "#ef4444", "#06b6d4"];
@@ -115,7 +112,6 @@ interface LeaderboardItem {
 }
 
 const TrainingHistoryDetailPage = ({ params }: Props) => {
-  const dispatch = useDispatch();
   const { toast } = useToast();
 
   const [jobId, setJobId] = useState<string | null>(null);
@@ -124,7 +120,6 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [graphViewMode, setGraphViewMode] = useState<GraphViewMode>("detailed");
   const [selectedModalModel, setSelectedModalModel] = useState<ModelDetailData | null>(null);
-  const [enableFallbackPolling, setEnableFallbackPolling] = useState(false);
 
   useEffect(() => {
     const unwrapParams = async () => {
@@ -135,63 +130,21 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
     unwrapParams();
   }, [params]);
 
-  // 1. Fetch real job & pipeline snapshot via GET /api/v1/inference/jobs/{id}
-  //    Slow fallback polling (5s) activates ONLY when job is active & MQTT broker is unavailable
+  // Snapshot via GET /api/v1/inference/jobs/{id}, live MQTT updates, 5s polling only while MQTT is unavailable
   const {
-    data: jobDetail,
+    jobDetail,
+    activePipeline,
+    mqttStatus,
+    polling: enableFallbackPolling,
+    lastSeq,
     isLoading,
     isFetching,
     isError,
     error,
     refetch,
-  } = useGetJobDetailQuery(jobId ?? "", {
-    skip: !jobId,
-    pollingInterval: enableFallbackPolling ? 5000 : 0,
-  });
+  } = useJobPipeline(jobId);
 
   const [cancelTrainingJob, { isLoading: isCancelling }] = useCancelTrainingJobMutation();
-
-  // Derive normalized initial pipeline snapshot from real API response (hydrating missing branch/model metadata from jobDetail)
-  const initialPipeline: PipelineData | undefined = useMemo(() => {
-    if (!jobDetail) return undefined;
-    return normalizePipelineFromJob(jobDetail);
-  }, [jobDetail]);
-
-  const isApiTerminal = useMemo(() => {
-    if (!jobDetail) return false;
-    return isJobTerminal(jobDetail.pipeline?.status ?? jobDetail.status);
-  }, [jobDetail]);
-
-  const handleMqttReconnect = useCallback(() => {
-    if (jobId) {
-      refetch();
-    }
-  }, [jobId, refetch]);
-
-  const handleJobFinished = useCallback(() => {
-    if (jobId) {
-      refetch();
-      dispatch(baseApi.util.invalidateTags(["Job", { type: "Job", id: jobId }]));
-    }
-  }, [dispatch, jobId, refetch]);
-
-  // 2. Subscribe MQTT topic `jobs/{job_id}/pipeline` ONLY when job is not yet finished (Section 4 Step 5)
-  const {
-    pipeline: realtimePipeline,
-    mqttStatus,
-    shouldPollFallback,
-    lastSeq,
-  } = usePipelineRealtime(jobId, initialPipeline, {
-    enabled: Boolean(jobDetail) && !isApiTerminal,
-    onReconnect: handleMqttReconnect,
-    onJobFinished: handleJobFinished,
-  });
-
-  useEffect(() => {
-    setEnableFallbackPolling(shouldPollFallback);
-  }, [shouldPollFallback]);
-
-  const activePipeline: PipelineData | undefined = realtimePipeline ?? initialPipeline;
 
   const effectiveStatus = activePipeline?.status ?? jobDetail?.status ?? null;
   const jobCompleted = isJobCompleted(effectiveStatus);
@@ -405,7 +358,7 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
         </span>
       );
     }
-    if (mqttStatus === "connected") {
+    if (mqttStatus === "connected" && !enableFallbackPolling) {
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-bold text-blue-700 dark:text-cyan-300">
           <Radio className="h-3 w-3 animate-pulse" />
@@ -432,7 +385,7 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
     return null;
   }, [jobTerminal, mqttStatus, lastSeq, enableFallbackPolling]);
 
-  const jobErrorMessage = activePipeline?.error || jobDetail?.error || (jobFailed || jobCancelled ? jobDetail?.infor : null);
+  const jobErrorMessage = activePipeline?.error || (jobFailed || jobCancelled ? jobDetail?.infor : null);
   const datasetFromUrl = activePipeline?.read_dataset?.output?.data_url
     ? String(activePipeline.read_dataset.output.data_url).split("/").pop() || null
     : null;

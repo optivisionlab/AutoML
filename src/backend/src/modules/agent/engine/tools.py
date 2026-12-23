@@ -825,16 +825,6 @@ _EXPLAIN_UNAVAILABLE = {
 }
 
 
-def explanation_detail_url(job_id: str) -> str:
-    """Trang chi tiết job, cuộn tới khối "Giải thích mô hình" (biểu đồ đầy đủ)."""
-    return f"/training-history/{job_id}#giai-thich"
-
-
-def _detail_link(job_id: str) -> str:
-    """Liên kết markdown dán thẳng vào câu trả lời."""
-    return f"[Xem biểu đồ giải thích đầy đủ]({explanation_detail_url(job_id)})"
-
-
 def _explain_ready_job(client: HAutoMLClient, job_id: str, need_active: bool) -> tuple[dict | None, dict | None]:
     """Job của chính người dùng, đã huấn luyện xong (và đang kích hoạt nếu need_active)."""
     job, problem = find_own_job(client, job_id)
@@ -869,16 +859,15 @@ def explain_model(client: HAutoMLClient, job_id: str, top: int = EXPLAIN_TOP_FEA
     except ApiError as error:
         return _failure(error)
 
-    detail_url = explanation_detail_url(job_id)
     node = pipeline.get("explain") if isinstance(pipeline, dict) else None
     if not isinstance(node, dict):
-        return {"ok": True, "available": False, "reason": _EXPLAIN_UNAVAILABLE["missing"], "detail_url": detail_url}
+        return {"ok": True, "available": False, "reason": _EXPLAIN_UNAVAILABLE["missing"]}
 
     status = node.get("status")
     if status != "succeeded":
         error = (node.get("error") or {}).get("message") if isinstance(node.get("error"), dict) else node.get("error")
         reason = _EXPLAIN_UNAVAILABLE.get(status) or f"Không tính được lời giải thích: {error or 'lỗi không rõ'}."
-        return {"ok": True, "available": False, "status": status, "reason": reason, "detail_url": detail_url}
+        return {"ok": True, "available": False, "status": status, "reason": reason}
 
     output = node.get("output") or {}
     params = node.get("params") or {}
@@ -921,8 +910,6 @@ def explain_model(client: HAutoMLClient, job_id: str, top: int = EXPLAIN_TOP_FEA
         "negligible_columns": negligible,
         "effects": _effects_brief(output.get("effects")),
         "weak_spots": _weak_spots_brief(output.get("errors")),
-        "detail_url": detail_url,
-        "detail_link": _detail_link(job_id),
         "note": (
             EXPLAIN_NOTE + " Mức ảnh hưởng = điểm metric giảm bao nhiêu khi xáo trộn ngẫu nhiên cột đó. Rò rỉ dữ "
             "liệu: chỉ nêu NGHI NGỜ với cột rõ ràng mô tả điều xảy ra SAU thời điểm cần dự đoán (vd thời lượng của "
@@ -1102,8 +1089,6 @@ def explain_prediction(client: HAutoMLClient, job_id: str, rows: list, top: int 
         "explained": output.get("type"),
         "unit": unit,
         "items": [_explained_item(item, output.get("type")) for item in result.get("items") or []],
-        "detail_url": explanation_detail_url(job_id),
-        "detail_link": _detail_link(job_id),
         "note": (
             EXPLAIN_NOTE + " contribution dương kéo kết quả lên, âm kéo xuống; base_value là mức trung bình. "
             "contribution chỉ đúng cho CHÍNH mẫu này: KHÔNG cộng / trừ chúng để đoán kết quả khi đổi giá trị một "
@@ -1156,7 +1141,6 @@ def what_if(client: HAutoMLClient, job_id: str, row: dict, changes: dict) -> dic
         "before": before,
         "after": after,
         "prediction_changed": before["prediction"] != after["prediction"],
-        "detail_link": _detail_link(job_id),
         "note": (
             "confidence_percent là xác suất mô hình gán cho chính dự đoán của từng mẫu. Đây là phản ứng của MÔ HÌNH "
             "khi đổi giá trị, không phải kết quả ngoài đời thật sẽ thay đổi như vậy."
@@ -1247,7 +1231,6 @@ def counterfactual(
         "columns_allowed_to_change": vary or "tất cả",
         "locked_columns": locked,
         "max_changes": max_changes,
-        "detail_link": _detail_link(job_id),
         "note": (
             "Đây là thay đổi ít nhất khiến MÔ HÌNH đổi dự đoán (giá trị lấy từ dữ liệu huấn luyện), không phải lời "
             "khuyên hay quan hệ nhân quả. found = false: không có cách nào với tối đa max_changes cột - nói đúng như "

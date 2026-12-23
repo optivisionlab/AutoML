@@ -47,7 +47,7 @@ function ThreadBody({
 }: Props) {
   const t = useTranslations("Agent.thread");
   const shouldReduceMotion = useReducedMotion();
-  const { atBottomRef, scrollToBottom } = useMessageScroller();
+  const { viewportRef, atBottomRef, scrollToBottom } = useMessageScroller();
   const lastCount = useRef(items.length);
 
   // Chỉ tự cuộn khi người dùng đang ở cuối hoặc vừa gửi tin mới.
@@ -63,14 +63,45 @@ function ThreadBody({
     scrollToBottom("auto");
   }, [scrollToBottom]);
 
+  // Khung chat đổi bề rộng (mở / đóng vùng thao tác) khi người dùng đang đọc giữa chừng: giữ nguyên tin nhắn đầu tiên
+  // đang thấy ở đúng chỗ. ResizeObserver chạy sau khi xếp lại và trước khi vẽ nên không thấy nhảy.
+  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  const rememberAnchor = () => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const top = viewport.getBoundingClientRect().top;
+    for (const el of viewport.querySelectorAll<HTMLElement>("[data-message-id]")) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom <= top) continue;
+      anchor.current = { id: el.dataset.messageId ?? "", offset: rect.top - top };
+      return;
+    }
+  };
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    let width = viewport.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (viewport.clientWidth === width) return;
+      width = viewport.clientWidth;
+      const saved = anchor.current;
+      if (atBottomRef.current || !saved) return;
+      const el = viewport.querySelector(`[data-message-id="${CSS.escape(saved.id)}"]`);
+      if (!el) return;
+      viewport.scrollTop += el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - saved.offset;
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [viewportRef, atBottomRef]);
+
   const actionsList = onDecide && pendingActions ? visibleActions(pendingActions) : [];
 
   return (
     <MessageScroller className="min-h-0 flex-1">
-      <MessageScrollerViewport aria-label={t("agentName")}>
+      <MessageScrollerViewport aria-label={t("agentName")} onScroll={rememberAnchor}>
         <MessageScrollerContent
           aria-busy={Boolean(liveTrace)}
-          className="mx-auto w-full max-w-[780px] gap-6 px-4 py-6 sm:px-6"
+          className="mx-auto w-full max-w-[780px] gap-6 px-4 py-6 sm:px-6 lg:group-data-[compact]/chat:px-3"
         >
           {items.map((item) => (
             <MotionScrollerItem
@@ -99,7 +130,7 @@ function ThreadBody({
 
           {onDecide && actionsList.length > 0 && (
             <MessageScrollerItem messageId="pending-actions">
-              <div className="space-y-3 sm:pl-11" aria-live="polite">
+              <div className="space-y-3 sm:pl-11 lg:group-data-[compact]/chat:pl-0" aria-live="polite">
                 {actionsList.map((action) => (
                   <ActionConfirmCard
                     key={action.actionId}

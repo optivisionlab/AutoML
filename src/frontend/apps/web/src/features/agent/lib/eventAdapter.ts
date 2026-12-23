@@ -15,6 +15,7 @@ import {
   type AgentEvent,
   type Verification,
 } from "./events";
+import { offerFromEvent, tabKey, type WorkspaceTarget } from "./workspace";
 
 // Tool có nhãn dịch sẵn trong messages (Agent.tools.*). Tool khác hiện nguyên tên.
 export const KNOWN_TOOLS = new Set([
@@ -75,6 +76,8 @@ export interface TurnTrace {
   steps: ActivityStep[];
   configs: ConfigView[];
   jobIds: string[];
+  /** Thẻ mở màn hình cạnh khung chat mà agent đưa trong lượt này (mỗi màn hình một thẻ). */
+  workspaces: WorkspaceTarget[];
   /** dataset_id mà sub-agent vừa thao tác (lấy từ tham số tool, không từ chữ). */
   datasetId?: string;
   /**
@@ -86,7 +89,7 @@ export interface TurnTrace {
   error?: string;
 }
 
-export const emptyTrace = (): TurnTrace => ({ steps: [], configs: [], jobIds: [] });
+export const emptyTrace = (): TurnTrace => ({ steps: [], configs: [], jobIds: [], workspaces: [] });
 
 function clip(text: unknown, max = 240): string | undefined {
   if (text === null || text === undefined || text === "") return undefined;
@@ -155,7 +158,8 @@ export function applyTurnEvent(trace: TurnTrace, event: AgentEvent): TurnTrace {
     case "tool_call": {
       const name = String(event.name ?? "");
       // ask_* là Manager giao việc - đã hiện thành bước của sub-agent rồi.
-      if (!name || name.startsWith("ask_")) return trace;
+      // offer_workspace đã hiện thành thẻ.
+      if (!name || name.startsWith("ask_") || name === "offer_workspace") return trace;
 
       const datasetId = typeof event.arguments?.dataset_id === "string" ? event.arguments.dataset_id : undefined;
       let next: TurnTrace = datasetId ? { ...trace, datasetId } : trace;
@@ -228,6 +232,12 @@ export function applyTurnEvent(trace: TurnTrace, event: AgentEvent): TurnTrace {
           ? trace.configs.map((c, i) => (i === index ? { ...c, ...view } : c))
           : [...trace.configs, { ...view, datasetId: datasetId ?? trace.datasetId }];
       return { ...trace, configs, jobIds: [...trace.jobIds, jobId] };
+    }
+
+    case "workspace_offered": {
+      const offer = offerFromEvent(event);
+      if (!offer || trace.workspaces.some((known) => tabKey(known) === tabKey(offer))) return trace;
+      return { ...trace, workspaces: [...trace.workspaces, offer] };
     }
 
     case "turn_budget_exceeded":
@@ -420,7 +430,14 @@ export function applyJobEvent(jobs: Record<string, JobView>, event: AgentEvent):
 
   switch (event.type) {
     case "job_started":
-      next = { ...next, configId: event.config_id, config: event.config, metric: event.config?.metric_sort, submittedAt: at };
+      next = {
+        ...next,
+        configId: event.config_id,
+        config: event.config,
+        metric: event.config?.metric_sort,
+        dataset: event.dataset ?? next.dataset,
+        submittedAt: at,
+      };
       break;
     case "job_watch":
       // Có watcher theo dõi lại: sẽ có sự kiện kết quả.

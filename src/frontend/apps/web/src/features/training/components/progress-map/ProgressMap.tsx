@@ -199,6 +199,20 @@ export default function ProgressMap({
     return () => observer.disconnect();
   }, [fitToView]);
 
+  // Capture phase: runs before the Esc handlers of whatever contains the map, which then see defaultPrevented
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // An open dialog (model details) closes first
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+      event.preventDefault();
+      setIsFullscreen(false);
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [isFullscreen]);
+
   const selectedNode = useMemo(() => {
     const found = pipeline.nodes.find((node) => node.id === selectedNodeId);
     return (
@@ -347,12 +361,12 @@ export default function ProgressMap({
     <div
       className={cn(
         "overflow-hidden rounded-[22px] border border-[var(--automl-data-card-border)] bg-[var(--automl-data-card-bg)] shadow-sm",
-        isFullscreen && "fixed inset-0 z-50 flex h-full flex-col rounded-none border-0 bg-white dark:bg-[#08111f]",
+        isFullscreen && "fixed inset-0 z-50 !m-0 flex h-full flex-col rounded-none border-0 bg-white dark:bg-[#08111f]",
         className,
       )}
     >
       {/* Header Toolbar */}
-      <div className="flex flex-col gap-3 border-b border-[var(--automl-data-card-border)] px-5 py-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-3 border-b border-[var(--automl-data-card-border)] px-5 py-3 lg:flex-row lg:items-center lg:justify-between lg:group-data-[narrow]/workspace:flex-col lg:group-data-[narrow]/workspace:items-start">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/10 text-automl-blue dark:bg-cyan-500/10 dark:text-cyan-400">
@@ -439,6 +453,8 @@ export default function ProgressMap({
       <div
         className={cn(
           "grid min-h-[540px] grid-cols-1 lg:grid-cols-[1fr_350px] xl:grid-cols-[1fr_390px]",
+          // Inside a narrow agent workspace the screen width says nothing about the room left for the canvas
+          !isFullscreen && "lg:group-data-[narrow]/workspace:grid-cols-1",
           isFullscreen && "min-h-0 flex-1 lg:grid-cols-[1fr_420px]",
         )}
       >

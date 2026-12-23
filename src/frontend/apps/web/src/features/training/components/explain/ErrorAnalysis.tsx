@@ -43,7 +43,7 @@ export function ErrorAnalysis({ errors, target = "kết quả" }: { errors: Expl
         )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 lg:grid-cols-2 lg:group-data-[narrow]/workspace:grid-cols-1">
         <div className="min-w-0 space-y-2">
           <p className="text-xs font-bold text-[var(--automl-data-text)]">Nhóm dữ liệu mô hình sai nhiều hơn hẳn</p>
           {errors.slices.length === 0 ? (

@@ -1076,10 +1076,7 @@
     },
     "header": {
       "newChat": "New conversation",
-      "waitBusy": "Wait for the agent to finish",
-      "showPanel": "Show context panel",
-      "hidePanel": "Hide context panel",
-      "openPanel": "Open context panel"
+      "waitBusy": "Wait for the agent to finish"
     },
     "welcome": {
       "eyebrow": "HAutoML Agent",
@@ -1213,7 +1210,7 @@
     "upload": {
       "title": "File added",
       "savedAs": "Saved to your datasets as \"{name}\"",
-      "open": "Show the dataset in the side panel",
+      "open": "View dataset",
       "analyze": "Analyze this dataset",
       "train": "Train a model",
       "analyzePrompt": "Analyze the dataset \"{name}\" I just uploaded: what columns does it have and which can be the target?",
@@ -1397,31 +1394,6 @@
       "minutes": "{n} min",
       "hours": "{h} h {m} min"
     },
-    "panel": {
-      "label": "Context",
-      "description": "Dataset, config, jobs and results of this conversation",
-      "tabs": {
-        "overview": "Overview",
-        "dataset": "Dataset",
-        "config": "Config",
-        "job": "Jobs",
-        "results": "Results"
-      },
-      "empty": {
-        "dataset": "No dataset selected. Upload a file, pick one from your datasets, or ask the agent to find one.",
-        "config": "No config yet. It appears once the Model Agent has built and validated one.",
-        "job": "No jobs in this conversation yet. See older jobs in <link>Training history</link>.",
-        "results": "No job has completed in this conversation yet."
-      },
-      "overview": {
-        "dataset": "Dataset",
-        "config": "Latest config",
-        "jobs": "Jobs",
-        "jobsSummary": "{active} running · {done} finished",
-        "latestResult": "Latest result",
-        "none": "None yet"
-      }
-    },
     "dataset": {
       "inUse": "Dataset in use",
       "loading": "Loading…",
@@ -1506,6 +1478,96 @@
         "network": "Could not reach the agent - try again.",
         "server": "The agent reported an error - try again later.",
         "staleToken": "This conversation was reloaded on the server - refreshing the card, click again in a moment."
+      }
+    },
+    "workspace": {
+      "label": "Workspace",
+      "open": "Open workspace",
+      "reopen": "Workspace ({count})",
+      "add": "Open another view",
+      "tabs": "Open views",
+      "closeTab": "Close {name}",
+      "closeAll": "Close workspace",
+      "backToChat": "Back to chat",
+      "unread": "{count, plural, one {# new item in chat} other {# new items in chat}}",
+      "opened": "Viewing {name}",
+      "closed": "Workspace closed",
+      "crashed": "This view ran into an error. The chat and other views still work.",
+      "views": {
+        "database": "Database connections",
+        "workflow": "Workflow",
+        "explanation": "Model explanation",
+        "dataset": "Dataset"
+      },
+      "badge": {
+        "running": "running",
+        "failed": "failed"
+      },
+      "offer": {
+        "databaseHint": "Enter the password in the form only. The agent never sees it.",
+        "closed": "Open",
+        "open": "View tab",
+        "shown": "Showing"
+      },
+      "menu": {
+        "data": "Data",
+        "jobs": "Jobs in this conversation",
+        "noDataset": "No dataset selected",
+        "noJob": "No jobs in this conversation yet",
+        "noFinishedJob": "No completed jobs yet"
+      },
+      "locked": {
+        "busy": "Wait for the agent to finish replying.",
+        "expired": "Your session has expired. Sign in again to continue."
+      },
+      "discard": {
+        "title": "Discard unsaved details?",
+        "description": "The connection you are entering has not been saved.",
+        "keep": "Keep editing",
+        "confirm": "Discard"
+      },
+      "job": {
+        "loading": "Loading job…",
+        "notFound": "This job no longer exists.",
+        "forbidden": "You do not have permission to view this job.",
+        "loadFailed": "Could not load the job. {detail}",
+        "closeTab": "Close tab",
+        "retry": "Try again",
+        "live": "Live updates",
+        "polling": "Updates every 5 seconds",
+        "lost": "Connection lost. Data from {time}",
+        "finished": "Training finished",
+        "viewExplanation": "View explanation",
+        "noReason": "The system gave no reason."
+      },
+      "explanation": {
+        "viewWorkflow": "View workflow",
+        "refresh": "Refresh",
+        "retrain": "Train again",
+        "retrainPrompt": "Train again on the dataset \"{name}\" with the same configuration as job {id}.",
+        "draftBusy": "The message box is not empty. Send or clear it first.",
+        "timeSeries": "Explanations are not available for time series models yet.",
+        "running": "This job is still running. The explanation is available once training finishes.",
+        "jobFailed": "This job did not complete, so there is no model to explain.",
+        "tooOld": "This job was trained before explanations existed. Train again to see one.",
+        "stepFailed": "The explanation step failed: {detail}",
+        "stepFailedNoDetail": "The explanation step did not complete."
+      },
+      "dataset": {
+        "title": "Dataset",
+        "typeNote": "This only changes how columns are listed, not the training configuration."
+      },
+      "database": {
+        "saved": "Saved connections",
+        "loading": "Loading connections…",
+        "testing": "Testing the connection…",
+        "connected": "Connected, {count, plural, one {# table} other {# tables}} found.",
+        "notConnected": "Saved, but could not connect.",
+        "edit": "Edit connection",
+        "testAgain": "Test again",
+        "continue": "Continue with the agent",
+        "browseImport": "Browse and import tables",
+        "importOnly": "The agent cannot query this database type yet. Import tables as datasets to use them."
       }
     }
   },

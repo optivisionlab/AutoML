@@ -60,6 +60,14 @@ _EVENT_DETAIL = " Chi tiết: "
 DEFAULT_TURN_DEADLINE_SECONDS = 600
 
 
+# Dòng [Sự kiện]: _user_text bỏ qua nó, không bị coi là lời người dùng.
+_NO_TOOL_REMINDER = (
+    "[Sự kiện] Lượt này CHƯA gọi tool nào, nên chưa có thẻ nào và chưa có số liệu mới; thẻ và câu trả lời của lượt trước "
+    "không tính. Trả lời cần số liệu, thẻ hoặc hành động thì gọi tool ngay bây giờ, kể cả khi người dùng hỏi lại câu cũ. "
+    "Chỉ trò chuyện hoặc báo lại sự kiện hệ thống thì trả lời bình thường, không nhắc tới dòng này."
+)
+
+
 def turn_deadline_seconds() -> float:
     """
     AGENT_TURN_DEADLINE_SECONDS (mặc định 600): thời gian tối đa của MỘT lượt chat. Lượt bình thường
@@ -544,6 +552,31 @@ class ChatSession:
             self.end_turn()
 
     def _run_manager(self, tool_schemas: list, dispatch: dict, user_message: str) -> str:
+        """
+        Chạy Manager. Trong phiên đã có job, Manager trả lời mà không gọi tool nào thì có thể là chép lại lượt trước (đã
+        gặp: hứa "bấm Mở trên thẻ" khi không có thẻ): chạy lại ĐÚNG một lần kèm lời nhắc, Manager tự quyết có cần tool
+        không. Chưa có tool nào chạy nên không làm trùng việc gì.
+        """
+        answer = self._run_manager_once(tool_schemas, dispatch, user_message)
+        if getattr(self, "_turn_tool_calls", 0) or not self.team.handoff.jobs:
+            return answer
+        first = self.messages.pop()
+        asked = self.messages[-1]
+        kept = len(self.messages)
+        asked["content"] = f"{user_message}\n{_NO_TOOL_REMINDER}"
+        try:
+            return self._run_manager_once(tool_schemas, dispatch, user_message)
+        except TurnCancelled:
+            raise
+        except Exception:  # noqa: BLE001 - chạy lại chỉ để kiểm; lỗi thì dùng câu trả lời đã có
+            if self._turn_tool_calls:
+                raise  # đã có việc thật chạy: đi theo đường báo lỗi của lượt
+            self.messages[kept:] = [first]
+            return answer
+        finally:
+            asked["content"] = user_message
+
+    def _run_manager_once(self, tool_schemas: list, dispatch: dict, user_message: str) -> str:
         """Một lần chạy vòng tool-calling của Manager trên self.messages (tin user đã nằm cuối lịch sử)."""
         with tracing.turn(
             MANAGER, input=user_message, session_id=self.trace_session_id, user_id=self.api.user_id,

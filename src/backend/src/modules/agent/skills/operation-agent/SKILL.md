@@ -143,7 +143,7 @@ trọng từ tên cột hay từ điểm số.
   huấn luyện lại để có.
 - `explain_prediction` / `what_if` chỉ dùng với mẫu mà người dùng (hoặc việc được giao)
   đưa ra đủ giá trị. KHÔNG tự bịa mẫu: thiếu mẫu thì báo Manager cần người dùng cho
-  một dòng dữ liệu, hoặc chỉ tới `detail_url` (trang đó điền sẵn dòng thật của dataset).
+  một dòng dữ liệu, hoặc gợi ý Manager đưa thẻ `explanation` (màn hình đó điền sẵn dòng thật của dataset).
 - "Vì sao mẫu này ra kết quả đó" → `explain_prediction` (model phải đã kích hoạt). Báo
   dự đoán, `output_value` so với `base_value` (theo `unit`), 2–3 cột có `contribution`
   lớn nhất và chiều tác động (dương = kéo lên, âm = kéo xuống).
@@ -160,7 +160,7 @@ trọng từ tên cột hay từ điểm số.
   không phải lời khuyên.
 - Model chưa kích hoạt → báo Manager cần kích hoạt trước (Manager hỏi người dùng); đừng
   tự gọi `activate_model` khi việc được giao chỉ là giải thích.
-- Luôn chép nguyên `detail_link` (liên kết tới trang biểu đồ đầy đủ) và câu: đây là cách
+- Không chèn liên kết. Luôn ghi câu: đây là cách
   mô hình dựa vào dữ liệu, không phải quan hệ nhân quả. Rò rỉ dữ liệu: chỉ nêu NGHI NGỜ
   với cột rõ ràng mô tả điều xảy ra sau thời điểm cần dự đoán (vd thời lượng của chính
   cuộc gọi); cột về sự kiện trước đó (vd kết quả chiến dịch trước) không phải rò rỉ.

@@ -200,6 +200,16 @@ def _user_text(message: str) -> str:
     )
 
 
+# Chi tiết nằm ở màn hình mở từ thẻ: câu trả lời trong chat chỉ tóm tắt.
+_SUMMARY_NOTE = (
+    "CHỈ TÓM TẮT: tối đa 3 câu ngắn trong MỘT đoạn văn, trả lời thẳng điều người dùng hỏi (vd model nào, điểm bao nhiêu, "
+    "dựa chủ yếu vào 2-3 cột nào, yếu nhất ở đâu), rồi MỘT câu mời bấm Mở trên thẻ để xem chi tiết. Chỉ nêu "
+    "điều số liệu cho thấy: model thắng vì điểm cao hơn model khác, KHÔNG tự giải thích thêm lý do (vd bản chất thuật "
+    "toán, ý nghĩa nghiệp vụ của cột). Không tiêu đề, "
+    "không gạch đầu dòng, không bảng, không nhắc baseline, nguồn điểm hay việc kích hoạt model nếu không được hỏi. "
+)
+
+
 def _mentions_any(text: str, labels: list[str]) -> bool:
     """Văn bản có nhắc một nhãn (tên / id dataset) nào - đúng từ, không phân biệt hoa thường."""
     return any(
@@ -699,6 +709,10 @@ def normalize_requirements(raw: dict, datasets: list[dict] | None) -> tuple[dict
     return requirements, missing, notes
 
 
+# Màn hình agent được mời người dùng mở cạnh khung chat (frontend: features/agent/lib/workspace.ts).
+WORKSPACE_VIEWS = ("database", "workflow", "explanation")
+
+
 @dataclass
 class Handoff:
     """Dữ liệu đi giữa các agent trong một phiên chat."""
@@ -737,9 +751,11 @@ class AgentTeam:
         self._turn_unknown_creates: list[str] = []
         # Dataset SQL Agent nhập trong lượt đang chạy - lượt lỗi thì phải báo lại.
         self._turn_imports: list[str] = []
-        # Sự thật từ các tool giải thích (link chi tiết, model đang kích hoạt không, kết quả what-if): code chuyển
+        # Sự thật từ các tool giải thích (model đang kích hoạt không, kết quả what-if): code chuyển
         # thẳng cho Manager, không để LLM chép lại (đã gặp: báo "model chưa kích hoạt" khi đang kích hoạt).
         self._explanations: list[dict] = []
+        # Thẻ mở màn hình đã hiện trong lượt đang chạy: (view, job_id).
+        self._turn_offers: set[tuple[str, str]] = set()
         # preview_id -> bảng / collection nguồn của lần chạy thử đó (để biết dataset nhập về đến từ bảng nào).
         self._preview_sources: dict[str, list[str]] = {}
         # Một lần xác nhận chạy tại một thời điểm (hai request xác nhận song song không chen nhau).
@@ -752,6 +768,7 @@ class AgentTeam:
         self._turn_auto_changes = []
         self._turn_unknown_creates = []
         self._turn_imports = []
+        self._turn_offers = set()
 
     def after_failed_turn(self) -> list[str]:
         """
@@ -810,6 +827,7 @@ class AgentTeam:
             "activate_model": self.activate_model,
             "predict": self.predict,
             "ask_sql_agent": self.ask_sql_agent,
+            "offer_workspace": self.offer_workspace,
             "preview_sql_query": self.preview_sql_query,
             "preview_mongo_query": self.preview_mongo_query,
             "import_database_query": self.import_database_query,
@@ -825,7 +843,7 @@ class AgentTeam:
         }
         # Lời giao việc do Manager tự viết: ID bị chép sai thì sub-agent gọi tool với ID không tồn tại.
         for name in dispatch:
-            if name.startswith("ask_"):
+            if name.startswith("ask_") or name == "offer_workspace":
                 dispatch[name] = self._with_canonical_ids(dispatch[name])
         return schemas_for(names), dispatch
 
@@ -1333,10 +1351,16 @@ class AgentTeam:
             )
         if self._explanations:
             result["explanations"] = self._explanations
+            # Giải thích xong thì code đưa thẻ mở biểu đồ, không chờ Manager nhớ gọi offer_workspace.
+            explained = dict.fromkeys(e["job_id"] for e in self._explanations if e.get("available", True))
+            offered = [job_id for job_id in explained if self.offer_workspace(api, "explanation", job_id).get("ok")]
             active = {e.get("model_active") for e in self._explanations if e.get("model_active") is not None}
             result["explanation_note"] = (
                 "Số liệu trong explanations do code ghi từ backend - tin các trường này hơn báo cáo nếu lệch. "
-                "Kết thúc câu trả lời bằng detail_link. Không tự kết luận rò rỉ dữ liệu: cột về sự kiện trước đó "
+                + ("Đã hiện thẻ Workflow và thẻ Giải thích mô hình ngay dưới câu trả lời, không gọi offer_workspace nữa. "
+                   if offered else "")
+                + (_SUMMARY_NOTE if offered and {e["kind"] for e in self._explanations} == {"model"} else "")
+                + "Không chèn liên kết. Không tự kết luận rò rỉ dữ liệu: cột về sự kiện trước đó "
                 "(vd kết quả chiến dịch trước) không phải rò rỉ, và một giá trị cho xác suất rất cao không phải bằng "
                 "chứng rò rỉ. "
                 + ("Model ĐÃ được kích hoạt: không nói là chưa kích hoạt hay đang chờ xác nhận." if active == {True}
@@ -1374,11 +1398,62 @@ class AgentTeam:
         result["watching"] = self.session.watcher.active()
         return result
 
+    def offer_workspace(self, api, view: str, job_id: str = "") -> dict:
+        """
+        Thẻ mở một màn hình cạnh khung chat (kết nối database, workflow, giải thích mô hình). Chỉ là lối mở: không làm
+        hành động thật nào nên không phải PendingAction (không token, không hết hạn, bấm lại được).
+        """
+        if view not in WORKSPACE_VIEWS:
+            return {"ok": False, "error": f"view phải là một trong: {', '.join(WORKSPACE_VIEWS)}."}
+        event = {"view": view}
+        if view != "database":
+            job, problem = self._workspace_job(api, view, job_id)
+            if problem:
+                # Lý do để Manager nói lại bằng lời, không phải lỗi hệ thống trên timeline của người dùng.
+                return {**problem, GUARD_KEY: True}
+            data = job.get("data") or {}
+            event.update(job_id=job["job_id"], dataset=data.get("name"), dataset_id=data.get("id"))
+        # Xem giải thích thì đưa luôn thẻ workflow của job đó: người dùng tự chọn mở thẻ nào.
+        for shown in ("workflow", "explanation") if view == "explanation" else (view,):
+            key = (shown, event.get("job_id") or "")
+            if key not in self._turn_offers:
+                self._turn_offers.add(key)
+                self._emit("workspace_offered", agent=MANAGER, **{**event, "view": shown})
+        return {
+            "ok": True, **event,
+            "note": "Đã hiện thẻ trong khung chat. Màn hình CHƯA mở: mời người dùng bấm Mở trên thẻ, đừng nói đã mở.",
+        }
+
+    def _workspace_job(self, api, view: str, job_id: str) -> tuple[dict | None, dict | None]:
+        """Job cho thẻ workflow / giải thích. Không nêu job thì chỉ xét job của phiên chat này, mới nhất trước."""
+        if job_id:
+            job, problem = tools.find_own_job(api, job_id)
+        else:
+            own, problem = tools._own_jobs(api)
+            by_id = {job["job_id"]: job for job in own or []}
+            session_jobs = [by_id[known] for known in reversed(self.handoff.jobs) if known in by_id]
+            if view == "explanation":
+                session_jobs = [job for job in session_jobs if job.get("status") == tools.JOB_SUCCESS]
+            job = session_jobs[0] if session_jobs else None
+            if not job and not problem:
+                wanted = "job nào đã huấn luyện xong" if view == "explanation" else "job nào"
+                problem = {"ok": False, "error": (
+                    f"Phiên chat này chưa có {wanted}. Hỏi người dùng muốn xem job nào, đừng tự chọn job cũ.")}
+        if problem:
+            return None, problem
+        if view == "explanation":
+            explained = tools.explain_model(api, job["job_id"], 1)
+            if not explained.get("ok"):
+                return None, explained
+            if not explained.get("available"):
+                return None, {"ok": False, "error": explained.get("reason")}
+        return job, None
+
     # ------------------------------------------------- tool của sub-agent
 
     def _note_explanation(self, kind: str, job_id: str, result: dict, **facts) -> dict:
         if result.get("ok"):
-            entry = {"kind": kind, "job_id": job_id, "detail_link": result.get("detail_link"), **facts}
+            entry = {"kind": kind, "job_id": job_id, **facts}
             self._explanations.append({key: value for key, value in entry.items() if value is not None})
         return result
 
@@ -1908,6 +1983,7 @@ class AgentTeam:
         self._emit(
             "job_started", agent=OPERATION_AGENT, job_id=job_id, config_id=config_id,
             dataset_id=entry["dataset_id"], config=config, auto_activate=wants_deploy(requirements),
+            dataset=((self.handoff.profiles.get(entry["dataset_id"]) or {}).get("dataset") or {}).get("name"),
         )
         self.session.watcher.watch(
             job_id,

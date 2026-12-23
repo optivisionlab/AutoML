@@ -533,7 +533,7 @@ TOOL_SCHEMAS = [
         (
             "Giải thích model tốt nhất của một job đã xong: nó dựa vào những cột nào (mức ảnh hưởng theo %, backend "
             "tính sẵn lúc huấn luyện). Dùng cho 'giải thích kết quả', 'mô hình dựa vào gì', 'cột nào quan trọng'. "
-            "Trả top_features, negligible_columns, detail_url (trang biểu đồ đầy đủ). Không cần kích hoạt model."
+            "Trả top_features, negligible_columns. Không cần kích hoạt model."
         ),
         {
             "job_id": _JOB_ID,
@@ -619,6 +619,21 @@ TOOL_SCHEMAS += [
         ),
         {"task": _TASK, "connection_id": {**_CONNECTION_ID, "description": "id kết nối nếu đã biết; bỏ trống nếu chưa."}},
         ["task"],
+    ),
+    _tool(
+        "offer_workspace",
+        (
+            "Hiện một THẺ trong khung chat để người dùng bấm mở màn hình thao tác bên cạnh. database: thêm / sửa kết nối "
+            "database; workflow: sơ đồ và tiến trình của một job; explanation: biểu đồ giải thích mô hình của một job đã "
+            "xong (hiện kèm thẻ workflow của job đó). Không dùng khi người dùng chỉ hỏi dữ liệu trong kết nối đã có. "
+            "Màn hình chỉ mở khi người dùng bấm thẻ."
+        ),
+        {
+            "view": {"type": "string", "enum": ["database", "workflow", "explanation"], "description": "Màn hình cần mở."},
+            "job_id": {**_JOB_ID, "description": (
+                "Job cần xem (workflow, explanation). Bỏ trống = job mới nhất của phiên chat này.")},
+        },
+        ["view"],
     ),
     # --- SQL Agent -------------------------------------------------------------
     _tool(
@@ -724,6 +739,7 @@ SESSION_TOOLS = {
     "set_auto_activate",
     "ask_sql_agent",
     "import_database_query",
+    "offer_workspace",
 }
 
 
