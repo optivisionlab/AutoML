@@ -31,16 +31,19 @@ Frontend gọi lại API này cho tới khi `status` ở cấp gốc là `succee
 
 ## Cấu trúc
 
-Cấp gốc gồm thông tin job và 7 node; key của node là định danh để nối đồ thị qua `depends_on`.
+Cấp gốc gồm thông tin job và 8 node; key của node là định danh để nối đồ thị qua `depends_on`.
 
 ```text
 read_dataset → split_holdout_data → preprocessing → model_selection → train → select_best → save_result
+                                                                                       └──→ explain
 ```
+
+`explain` (từ `version` `"2.1.0"`) là bước tuỳ chọn: lỗi ở bước này không làm job lỗi. Chi tiết: [explanations.md](explanations.md).
 
 | Key gốc | Ý nghĩa |
 | --- | --- |
 | `job_id` | ID job |
-| `version` | Phiên bản cấu trúc JSON, hiện là `"2.0.0"` |
+| `version` | Phiên bản cấu trúc JSON, hiện là `"2.1.0"` (`"2.0.0"`: chưa có node `explain`) |
 | `mode` | `"automl"` |
 | `source` | `"tracked"`: ghi trong lúc huấn luyện, đủ trials; `"legacy"`: dựng lại từ kết quả cũ |
 | `status` | Trạng thái cả job |
@@ -64,6 +67,7 @@ Khi job lỗi hoặc bị hủy, `error` gốc và node đang chạy nhận `fai
 | `train` | `{}` | `models` |
 | `select_best` | `{}` | `best_model`, `score_source` |
 | `save_result` | `bucket_name` | `object_name` |
+| `explain` | `method`, `scoring`, `data`, `n_rows`, `n_repeats`, `random_state` | `model_name`, `baseline_score`, `features`, `effects`, `errors`, `warnings` ([explanations.md](explanations.md)) |
 
 - `split_holdout_data` là `skipped` khi chiến lược CV không tách holdout (≤ 10.000 dòng); khi đó `holdout_rows` là `0`.
 - `class_distribution`: số dòng của từng nhãn (dạng chuỗi) với classification, `null` với bài toán khác.
@@ -117,13 +121,16 @@ Quy ước điểm:
 | Mô hình được chọn | `select_best.output.best_model` |
 | Điểm dùng để chọn mô hình | `holdout_scores` nếu `score_source` là `"holdout"`, ngược lại `trials[best_trial].scores` |
 | Tiến độ huấn luyện | `status` của từng node; kết quả các mô hình được ghi cùng lúc khi bước `train` kết thúc |
+| Mức ảnh hưởng của từng cột | `explain.output.features` khi `explain.status` là `"succeeded"` |
+| Cột tác động theo hướng nào; mô hình hay sai ở đâu | `explain.output.effects`, `explain.output.errors` (có thể thiếu ở job cũ) |
 
 `orther_model_scores`, `best_model`, `best_params`, `best_score` của job vẫn được ghi như trước để không ảnh hưởng frontend hiện tại.
 
 ## Ví dụ
 
 Phản hồi API đầy đủ cho mọi trường hợp (regression, classification, đang chờ, đang chạy, lỗi, job cũ, 401/403/404):
-[training-pipeline-examples.md](training-pipeline-examples.md).
+[training-pipeline-examples.md](training-pipeline-examples.md). Các phản hồi này được ghi từ bản `2.0.0`, nên chưa có node
+`explain`; ví dụ node `explain`: [explanations.md](explanations.md).
 
 Job regression thật trên Glass (214 dòng, target `RI`, `grid_search`, `metric_sort: "r2"`), rút gọn:
 

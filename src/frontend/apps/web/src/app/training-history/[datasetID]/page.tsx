@@ -49,6 +49,7 @@ import BackButton from "@/shared/components/common/BackButton";
 import BreadcrumbNav from "@/shared/components/common/BreadcrumbNav";
 import ProgressMap from "@/features/training/components/progress-map/ProgressMap";
 import { ModelParamsChips } from "@/features/training/components/cards/ModelParamsChips";
+import { ModelExplanationSection } from "@/features/training/components/explain/ModelExplanationSection";
 import {
   ModelDetailModal,
   type ModelDetailData,
@@ -963,6 +964,19 @@ const TrainingHistoryDetailPage = ({ params }: Props) => {
           )}
         </div>
       </section>
+
+      {/* Model explanation (xAI): pipeline node `explain` + POST /inference/models/{id}/explain */}
+      <ModelExplanationSection
+        jobId={jobId}
+        datasetId={
+          (activePipeline?.read_dataset?.params?.id_data as string | null | undefined) ||
+          (jobDetail?.data as { id?: string } | undefined)?.id ||
+          null
+        }
+        explainNode={activePipeline?.explain}
+        featureNames={featureList}
+        targetName={targetColumn}
+      />
 
       {/* Model Detail Modal (Scores, Holdout, Best Params, Trials) */}
       <ModelDetailModal

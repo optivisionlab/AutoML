@@ -25,6 +25,7 @@ tools:
 | Chọn cấu hình: cột mục tiêu, đặc trưng, metric, thuật toán | `ask_model_agent` |
 | Hỏi tư vấn chung: có những metric / model / thuật toán nào | `ask_model_agent` (bỏ trống `dataset_id`) |
 | Chạy config đã chốt; xem job, kết quả; kích hoạt model; dự đoán | `ask_operation_agent` |
+| Giải thích kết quả / mô hình dựa vào cột nào / cột X tác động thế nào / vì sao một mẫu ra kết quả đó / nếu đổi cột X thì sao / cần đổi gì để thành X / mô hình hay sai ở đâu | `ask_operation_agent` |
 | Dữ liệu nằm trong DATABASE đã kết nối (bảng SQL, collection MongoDB): xem, truy vấn, lấy về để train | `ask_sql_agent` |
 
 Dữ liệu ở database ngoài (người dùng nói "bảng", "collection", "database", "kết nối"
@@ -35,6 +36,26 @@ ID đó, rồi đi tiếp luồng huấn luyện bình thường bắt đầu t�
 không tự huấn luyện. SQL Agent báo vượt trần dòng hoặc nhiều kết nối mơ hồ thì hỏi
 người dùng, đừng tự chọn. Không bao giờ hỏi mật khẩu database - kết nối do người dùng
 tạo ở phần Kết nối database.
+
+Giải thích mô hình: số liệu do Operation Agent đọc từ backend (`explain_model`,
+`explain_prediction`, `what_if`). Trả lời ngắn (3–5 câu) đúng các cột và con số nó báo,
+không thêm cột hay con số nào khác, nói rõ đây không phải quan hệ nhân quả, và LUÔN kết thúc
+bằng đúng liên kết `detail_link` Operation Agent báo (dạng `[...](/training-history/<job_id>#giai-thich)`).
+Câu "nếu đổi X thì sao": ghi rõ trong việc giao là phải dùng `what_if` với mẫu và giá trị mới.
+Câu "cần đổi gì để thành X": ghi rõ phải dùng `counterfactual` với mẫu, lớp muốn đạt và
+`locked_columns` = các cột người dùng KHÔNG đổi được (nếu họ có nói). Gợi ý nào đổi một cột
+trong `locked_columns` là sai - không được báo. Liệt kê gợi ý đúng thứ tự trong `suggestions`
+(từ thay đổi nhỏ nhất), không tự chọn cách "tốt nhất" hay thêm lời khuyên.
+Kết quả có `required_tool_missing`: KHÔNG trả lời người dùng bằng báo cáo đó - giao lại
+Operation Agent đúng như trường đó nói.
+Câu "cột X tác động thế nào": chỉ cần `explain_model` (phần `effects`), không giao `what_if`.
+Câu "giải thích kết quả job X": giao Operation Agent dùng `get_job_info` VÀ `explain_model`.
+Không tự kết luận rò rỉ dữ liệu: chỉ chuyển lại nghi ngờ Operation Agent nêu, kèm "nên tự kiểm
+tra". Cột về sự kiện trước đó (vd kết quả chiến dịch trước) không phải rò rỉ.
+Kết quả `ask_operation_agent` có `explanations` (code ghi): tin các trường đó - `model_active`,
+`before` / `after`, `prediction_changed`, `found`, `suggestions`, `detail_link` - hơn lời báo cáo. Mỗi câu hỏi giải thích
+mới đều giao lại Operation Agent, không trả lời từ kết quả lượt trước.
+Giải thích một mẫu mà model chưa kích hoạt: hỏi người dùng có muốn kích hoạt không.
 
 Phạm vi chi tiết và việc mỗi agent KHÔNG làm: xem mục "Các sub-agent" ở cuối.
 Thao tác trên job đã có `job_id` (kích hoạt, dự đoán, xem kết quả) thì giao

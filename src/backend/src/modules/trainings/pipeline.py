@@ -8,7 +8,7 @@ from typing import Any
 from src.core import constants
 
 
-PIPELINE_VERSION = "2.0.0"
+PIPELINE_VERSION = "2.1.0"
 
 # Score recorded by BaseSearchCV when a metric cannot be computed or a trial is pruned
 FAILED_SCORE_SENTINEL = -1e6
@@ -24,6 +24,8 @@ PIPELINE_NODES: dict[str, tuple[str, str, list[str]]] = {
     "train": ("Train models", "model_training", ["model_selection"]),
     "select_best": ("Select best model", "model_selection", ["train"]),
     "save_result": ("Save result", "result_storage", ["select_best"]),
+    # Feature importance of the selected model; a failure here does not fail the job
+    "explain": ("Explain model", "explanation", ["select_best"]),
 }
 
 
@@ -170,6 +172,18 @@ class PipelineTracker:
             node["output"].update(output)
         self._touch()
 
+    def fail(self, key: str, message: str) -> None:
+        """
+        Marks one node as failed without failing the job (used for the optional explain step).
+        """
+        node = self.data[key]
+        if node["started_at"] is None:
+            node["started_at"] = _now_iso()
+        node["status"] = "failed"
+        node["finished_at"] = _now_iso()
+        node["error"] = {"message": message}
+        self._touch()
+
     def set_models(self, metric_list: list[str], model_names: list[str], metric_sort: str) -> None:
         """
         Declares candidate models and metrics; every model starts queued with empty results.
@@ -312,6 +326,8 @@ def pipeline_from_job(job_doc: dict[str, Any]) -> dict[str, Any]:
 
     for key in PIPELINE_NODES:
         data[key]["status"] = "succeeded"
+    # Jobs trained before explanations existed have no feature importance
+    data["explain"]["status"] = "skipped"
     # Whether the scores came from a holdout split was not recorded
     data["select_best"]["output"] = {"best_model": _legacy_model_name(job_doc.get("best_model")), "score_source": None}
     # The old engine kept the pickled model inline (bytes) instead of a storage reference

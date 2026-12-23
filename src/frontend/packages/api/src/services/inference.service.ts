@@ -5,6 +5,10 @@ import {
   BaseResponse,
   CancelJobResponse,
   DeploymentInfoResponse,
+  CounterfactualPayload,
+  CounterfactualResponse,
+  ExplainPredictPayload,
+  ExplainPredictResponse,
   JobDetailResponse,
   JobsListParams,
   JobsListResponse,
@@ -96,6 +100,28 @@ export const createInferenceService = (client: AxiosInstance) => ({
     const res = await client.post<RealtimePredictResponse>(
       `/api/v1/inference/models/${jobId}/predict`,
       { data },
+    );
+    return res.data;
+  },
+
+  // POST /api/v1/inference/models/{id}/explain
+  explainPredictions: async ({
+    jobId,
+    data,
+    n_samples,
+    top_k,
+  }: ExplainPredictPayload): Promise<ExplainPredictResponse> => {
+    const res = await client.post<ExplainPredictResponse>(
+      `/api/v1/inference/models/${jobId}/explain`,
+      { data, n_samples, top_k },
+    );
+    return res.data;
+  },
+
+  findCounterfactuals: async ({ jobId, ...body }: CounterfactualPayload): Promise<CounterfactualResponse> => {
+    const res = await client.post<CounterfactualResponse>(
+      `/api/v1/inference/models/${jobId}/counterfactual`,
+      body,
     );
     return res.data;
   },
