@@ -52,6 +52,8 @@ interface ModelExplanationSectionProps {
   featureNames: string[];
   /** Target column (config.target), used in the explanatory sentences */
   targetName?: string | null;
+  /** false: never show sample data, whatever NEXT_PUBLIC_XAI_MOCK says */
+  allowMock?: boolean;
 }
 
 const DEFAULT_VISIBLE_FEATURES = 10;
@@ -376,8 +378,9 @@ export function ModelExplanationSection({
   explainNode,
   featureNames,
   targetName,
+  allowMock = true,
 }: ModelExplanationSectionProps) {
-  const usingMock = !explainNode && XAI_MOCK_ENABLED;
+  const usingMock = allowMock && !explainNode && XAI_MOCK_ENABLED;
   const node = explainNode ?? (usingMock ? mockExplainNode : undefined);
   const columns = usingMock ? MOCK_COLUMNS : featureNames;
 
@@ -504,7 +507,7 @@ export function ModelExplanationSection({
         </div>
       </div>
 
-      <div className="grid gap-6 p-5 lg:grid-cols-2">
+      <div className="grid gap-6 p-5 lg:grid-cols-2 lg:group-data-[narrow]/workspace:grid-cols-1">
         <div className="min-w-0 space-y-3">
           <h3 className="text-sm font-extrabold text-[var(--automl-data-text)]">
             Mô hình dựa vào thông tin nào để đoán {target}?

@@ -64,11 +64,13 @@ ALLOWED: dict[str, frozenset[str]] = {kind: _BASE | fields for kind, fields in {
     "config_checked": {"ok", "errors", "warnings", "config_id", "config"},
     "id_corrected": set(),
     "dataset_imported": set(),
+    # Thẻ mở màn hình cạnh khung chat (offer_workspace)
+    "workspace_offered": {"view", "job_id", "dataset", "dataset_id"},
     # Thẻ xác nhận (applyActionEvent / parseAction) - KHÔNG có token
     "action_pending": {"action_id", "kind", "summary", "offers", "expires_at"},
     "action_resolved": {"action_id", "kind", "status", "result", "error"},
     # Job (applyJobEvent)
-    "job_started": _JOB | {"config_id", "config"},
+    "job_started": _JOB | {"config_id", "config", "dataset"},
     "job_watch": _JOB,
     "job_status": _JOB | {"status", "elapsed"},
     "job_done": _JOB | {

@@ -39,7 +39,7 @@ export interface UsePipelineRealtimeOptions {
 export interface UsePipelineRealtimeResult {
   pipeline: PipelineData | undefined;
   mqttStatus: PipelineMqttStatus;
-  /** True when realtime updates are needed but MQTT is unavailable (enables 5s fallback polling). */
+  /** True when realtime updates are needed but none has arrived over MQTT (enables 5s fallback polling). */
   shouldPollFallback: boolean;
   lastSeq: number;
   lastEventAt: string | null;
@@ -141,6 +141,8 @@ export function usePipelineRealtime(
         client.subscribe(topic, { qos: 1 }, (err) => {
           if (err) {
             console.warn(`[PipelineMQTT] Lỗi subscribe topic ${topic}:`, err);
+            // Connected but receiving nothing: report it so the caller falls back to polling
+            if (!isDisposed) setMqttStatus("error");
           }
         });
 
@@ -205,7 +207,8 @@ export function usePipelineRealtime(
     };
   }, [jobId, shouldConnect]);
 
-  const shouldPollFallback = shouldConnect && mqttStatus !== "connected";
+  // Connected is not enough: the broker accepts the subscription even when nothing publishes to the topic
+  const shouldPollFallback = shouldConnect && (mqttStatus !== "connected" || !lastEventAt);
 
   return {
     pipeline,

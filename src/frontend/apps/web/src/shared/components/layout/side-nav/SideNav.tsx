@@ -22,11 +22,13 @@ const isActivePath = (pathname: string, href: string) => {
 
 export default function SideNav({
   collapsed,
+  instant = false,
   mobileOpen,
   onMobileOpenChange,
 }: {
   collapsed: boolean;
-  onCollapsedChange?: (collapsed: boolean) => void;
+  /** Change width in one step, without the transition. */
+  instant?: boolean;
   mobileOpen: boolean;
   onMobileOpenChange: (open: boolean) => void;
 }) {
@@ -136,7 +138,8 @@ export default function SideNav({
     <>
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 hidden border-r border-slate-200/70 bg-white shadow-[18px_0_50px_rgba(15,23,42,0.05)] transition-all duration-300 dark:border-white/10 dark:bg-automl-navy lg:flex lg:flex-col",
+          "fixed inset-y-0 left-0 z-40 hidden border-r border-slate-200/70 bg-white shadow-[18px_0_50px_rgba(15,23,42,0.05)] dark:border-white/10 dark:bg-automl-navy lg:flex lg:flex-col",
+          !instant && "transition-all duration-300",
           collapsed ? "w-24" : "w-72",
         )}
       >

@@ -124,8 +124,6 @@ def test_explain_model_reads_the_backend_node():
     assert result["top_features"][0]["share_percent"] == 55.0
     assert result["top3_share_percent"] == 100.0
     assert result["negligible_columns"] == ["age"]
-    assert result["detail_url"] == "/training-history/job-1#giai-thich"
-    assert result["detail_link"].endswith("(/training-history/job-1#giai-thich)")
     assert "nhân quả" in result["note"]
 
 
@@ -146,7 +144,6 @@ def test_explain_model_reports_why_there_is_no_explanation(node, expected):
     result = tools.explain_model(ExplainBackend(node=node), "job-1")
     assert result["ok"] and result["available"] is False
     assert expected in result["reason"]
-    assert result["detail_url"].endswith("#giai-thich")
 
 
 def test_explain_model_only_for_own_finished_jobs():
@@ -226,7 +223,7 @@ def test_explain_tools_are_registered_for_the_operation_agent():
 
 
 def test_operation_agent_result_carries_explanation_facts_for_the_manager():
-    """Link and real activation state reach the Manager from code, not from the sub-agent's wording."""
+    """Real activation state reaches the Manager from code, not from the sub-agent's wording."""
     from types import SimpleNamespace
 
     from src.modules.agent.engine.chat import ChatSession
@@ -236,6 +233,9 @@ def test_operation_agent_result_carries_explanation_facts_for_the_manager():
     session._config = SimpleNamespace(model="test-model", name="test")
     try:
         crew = session.team
+        offered = []
+        emit = crew._emit
+        crew._emit = lambda type, **data: (offered.append(data) if type == "workspace_offered" else None, emit(type, **data))
 
         def fake_subagent(agent, task, context=""):
             crew.explain_model(api, "job-1")
@@ -251,9 +251,11 @@ def test_operation_agent_result_carries_explanation_facts_for_the_manager():
         assert [f["kind"] for f in facts] == ["model", "what_if", "counterfactual"]
         assert facts[2]["found"] is True and facts[2]["suggestions"][0]["prediction"] == "yes"
         assert facts[0]["model_active"] is True
-        assert facts[0]["detail_link"].endswith("(/training-history/job-1#giai-thich)")
         assert facts[1]["prediction_changed"] is True and facts[1]["after"]["prediction"] == "yes"
-        assert "detail_link" in result["explanation_note"]
+        # both cards come from code, once each, and the answer carries no link to another page
+        assert [(e["view"], e["job_id"]) for e in offered] == [("workflow", "job-1"), ("explanation", "job-1")]
+        assert "CHỈ TÓM TẮT" not in result["explanation_note"]     # what-if / counterfactual answers need their numbers
+        assert "Đã hiện thẻ" in result["explanation_note"] and "training-history" not in str(result)
         assert "Model ĐÃ được kích hoạt" in result["explanation_note"]     # overrides the wrong report
         assert "Không tự kết luận rò rỉ" in result["explanation_note"]
 
@@ -264,6 +266,25 @@ def test_operation_agent_result_carries_explanation_facts_for_the_manager():
 
         crew._run_subagent = lambda agent, task, context="": {"ok": True, "agent": agent, "report": "Xong."}
         assert "explanations" not in crew.ask_operation_agent(api, "Liệt kê job")   # not carried over
+    finally:
+        session.close()
+
+
+def test_no_cards_when_there_is_nothing_to_show():
+    from types import SimpleNamespace
+
+    from src.modules.agent.engine.chat import ChatSession
+
+    api = ExplainBackend(node=None)
+    session = ChatSession(api=api, auto_login=False, verbose=False)
+    session._config = SimpleNamespace(model="test-model", name="test")
+    try:
+        crew = session.team
+        crew._run_subagent = lambda agent, task, context="": (
+            crew.explain_model(api, "job-1"), {"ok": True, "agent": agent, "report": "Xong."})[1]
+        result = crew.ask_operation_agent(api, "Giải thích job-1")
+        assert result["explanations"][0]["available"] is False
+        assert "Đã hiện thẻ" not in result["explanation_note"] and not crew._turn_offers
     finally:
         session.close()
 
@@ -312,7 +333,6 @@ def test_counterfactual_returns_suggestions_in_percent():
     call = api.cf_calls[0]
     assert list(call["row"]) == FEATURES          # only the model's columns are sent
     assert call["max_changes"] == 3               # clamped
-    assert result["detail_link"].endswith("#giai-thich)")
 
 
 def test_counterfactual_respects_columns_the_user_cannot_change():

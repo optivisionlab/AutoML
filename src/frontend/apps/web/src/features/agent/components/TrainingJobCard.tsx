@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import {
@@ -268,7 +268,10 @@ interface Props {
   onActivated?: (jobId: string) => void;
   onDeactivated?: (jobId: string) => void;
   onSetAutoActivate?: (jobId: string, enabled: boolean) => Promise<boolean>;
-  onOpenDetails?: () => void;
+  /** Mở workflow của job ở vùng thao tác. */
+  onOpenDetails?: (event: MouseEvent<HTMLElement>) => void;
+  /** Mở phần giải thích mô hình; không có (vd chuỗi thời gian) thì nút hỏi agent bằng lời. */
+  onExplain?: (event: MouseEvent<HTMLElement>) => void;
 }
 
 const REFRESH_MAX_PAGES = 3;
@@ -283,6 +286,7 @@ export default function TrainingJobCard({
   onDeactivated,
   onSetAutoActivate,
   onOpenDetails,
+  onExplain,
 }: Props) {
   const t = useTranslations("Agent.job");
   const tDuration = useTranslations("Agent.duration");
@@ -502,11 +506,6 @@ export default function TrainingJobCard({
       {full && job.status === "completed" && <Results job={job} />}
 
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {!full && onOpenDetails && (
-          <Button type="button" variant="outline" size="sm" onClick={onOpenDetails} className="h-7 rounded-full px-3 text-xs">
-            <PanelRight className="h-3.5 w-3.5" aria-hidden /> {t("details")}
-          </Button>
-        )}
         {full && job.status === "completed" && (
           <>
             {isActivated ? (
@@ -542,6 +541,30 @@ export default function TrainingJobCard({
             </Button>
           </>
         )}
+        {onOpenDetails && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onOpenDetails}
+            className="h-7 rounded-full px-3 text-xs max-lg:h-11"
+          >
+            <PanelRight className="h-3.5 w-3.5" aria-hidden /> {t("details")}
+          </Button>
+        )}
+        {full && job.status === "completed" && onExplain && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onExplain}
+            className="h-7 rounded-full px-3 text-xs max-lg:h-11"
+          >
+            {t("explain")}
+          </Button>
+        )}
         {full && onAsk && (job.lost || job.untracked || job.status === "unknown") && (
           <Button
             type="button"
@@ -554,7 +577,7 @@ export default function TrainingJobCard({
             {t("askWatch")}
           </Button>
         )}
-        {full && !active && !job.lost && job.status !== "unknown" && onAsk && (
+        {full && !active && !job.lost && job.status !== "unknown" && onAsk && !(job.status === "completed" && onExplain) && (
           <Button
             type="button"
             variant="outline"

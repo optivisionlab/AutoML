@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { brandAssets } from "@automl/assets/brand";
 import {
@@ -36,10 +36,12 @@ import { isProblemType, type AgentError, type ChatItem } from "../hooks/useAgent
 import { formatSize } from "../lib/agentApi";
 import type { JobView, TurnTrace } from "../lib/eventAdapter";
 import { formatTime } from "../lib/format";
+import { canExplain, jobTarget, tabKey, type WorkspaceTarget } from "../lib/workspace";
 import AgentActivityTimeline from "./AgentActivityTimeline";
 import AgentMarkdown from "./AgentMarkdown";
 import ConfigSummaryCard from "./ConfigSummaryCard";
 import TrainingJobCard from "./TrainingJobCard";
+import WorkspaceOfferCard, { type TabPresence } from "./workspace/WorkspaceOfferCard";
 
 export interface JobActions {
   busy: boolean;
@@ -50,10 +52,9 @@ export interface JobActions {
   onDeactivated: (jobId: string) => void;
   /** Bật/tắt tự kích hoạt khi job đang chạy xong. */
   onSetAutoActivate: (jobId: string, enabled: boolean) => Promise<boolean>;
-  onOpenDetails: () => void;
-  /** Dataset đang dùng (tab Dataset của panel hiện nó): thẻ tải lên của dataset này có nút mở tab đó. */
-  activeDatasetId: string | null;
-  onOpenDataset: () => void;
+  /** Mở một màn hình ở vùng thao tác cạnh khung chat. */
+  onOpenWorkspace: (target: WorkspaceTarget, event: MouseEvent<HTMLElement>) => void;
+  workspacePresence: (target: WorkspaceTarget) => TabPresence;
 }
 
 export function AgentAvatar() {
@@ -97,9 +98,9 @@ function CopyAction({ text }: { text: string }) {
   );
 }
 
-/** Thẻ cấu hình + job mà lượt chat này tạo ra - lấy từ sự kiện, không từ chữ. */
+/** Thẻ cấu hình, job và lời mời mở màn hình mà lượt chat này tạo ra - lấy từ sự kiện, không từ chữ. */
 export function TraceArtifacts({ trace, jobs, actions }: { trace: TurnTrace; jobs: Record<string, JobView>; actions: JobActions }) {
-  if (!trace.configs.length && !trace.jobIds.length) return null;
+  if (!trace.configs.length && !trace.jobIds.length && !trace.workspaces.length) return null;
   return (
     <div className="space-y-2.5">
       {trace.configs.map((view, i) => (
@@ -113,10 +114,18 @@ export function TraceArtifacts({ trace, jobs, actions }: { trace: TurnTrace; job
             variant="compact"
             onRefreshed={actions.onRefreshed}
             onSetAutoActivate={actions.onSetAutoActivate}
-            onOpenDetails={actions.onOpenDetails}
+            onOpenDetails={(event) => actions.onOpenWorkspace(jobTarget("workflow", jobs[jobId]), event)}
           />
         ) : null,
       )}
+      {trace.workspaces.map((target) => (
+        <WorkspaceOfferCard
+          key={tabKey(target)}
+          target={target}
+          presence={actions.workspacePresence(target)}
+          onOpen={actions.onOpenWorkspace}
+        />
+      ))}
     </div>
   );
 }
@@ -206,22 +215,26 @@ export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; j
                       {tTypes(isProblemType(item.dataset.type) ? item.dataset.type : "classification")}
                     </AttachmentDescription>
                   </AttachmentContent>
-                  {actions.activeDatasetId === item.dataset.id && (
-                    <AttachmentActions>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <AttachmentAction
-                            onClick={actions.onOpenDataset}
-                            aria-label={tUpload("open")}
-                            className="text-agent-primary-strong hover:bg-agent-primary-soft"
-                          >
-                            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
-                          </AttachmentAction>
-                        </TooltipTrigger>
-                        <TooltipContent side="left">{tUpload("open")}</TooltipContent>
-                      </Tooltip>
-                    </AttachmentActions>
-                  )}
+                  <AttachmentActions>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <AttachmentAction
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={(event) =>
+                            actions.onOpenWorkspace(
+                              { view: "dataset", datasetId: item.dataset.id, dataset: item.dataset.name },
+                              event,
+                            )
+                          }
+                          aria-label={tUpload("open")}
+                          className="text-agent-primary-strong hover:bg-agent-primary-soft"
+                        >
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                        </AttachmentAction>
+                      </TooltipTrigger>
+                      <TooltipContent side="left">{tUpload("open")}</TooltipContent>
+                    </Tooltip>
+                  </AttachmentActions>
                 </Attachment>
               </div>
             </section>
@@ -287,7 +300,7 @@ export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; j
     case "job": {
       const job = jobs[item.jobId];
       return job ? (
-        <div className="sm:pl-11">
+        <div className="sm:pl-11 lg:group-data-[compact]/chat:pl-0">
           <TrainingJobCard
             job={job}
             busy={busy}
@@ -296,6 +309,10 @@ export default function ChatMessage({ item, jobs, actions }: { item: ChatItem; j
             onActivated={actions.onActivated}
             onDeactivated={actions.onDeactivated}
             onSetAutoActivate={actions.onSetAutoActivate}
+            onOpenDetails={(event) => actions.onOpenWorkspace(jobTarget("workflow", job), event)}
+            onExplain={
+              canExplain(job) ? (event) => actions.onOpenWorkspace(jobTarget("explanation", job), event) : undefined
+            }
           />
         </div>
       ) : null;

@@ -1076,10 +1076,7 @@
     },
     "header": {
       "newChat": "Cuộc trò chuyện mới",
-      "waitBusy": "Chờ agent xử lý xong",
-      "showPanel": "Hiện panel ngữ cảnh",
-      "hidePanel": "Ẩn panel ngữ cảnh",
-      "openPanel": "Mở panel ngữ cảnh"
+      "waitBusy": "Chờ agent xử lý xong"
     },
     "welcome": {
       "eyebrow": "HAutoML Agent",
@@ -1213,7 +1210,7 @@
     "upload": {
       "title": "Đã thêm file",
       "savedAs": "Lưu vào kho dataset với tên \"{name}\"",
-      "open": "Xem dataset ở panel bên phải",
+      "open": "Xem dataset",
       "analyze": "Phân tích dataset này",
       "train": "Huấn luyện mô hình",
       "analyzePrompt": "Phân tích dataset \"{name}\" vừa tải lên: có những cột gì, cột nào làm biến mục tiêu được?",
@@ -1397,31 +1394,6 @@
       "minutes": "{n} phút",
       "hours": "{h} giờ {m} phút"
     },
-    "panel": {
-      "label": "Ngữ cảnh",
-      "description": "Dataset, cấu hình, job và kết quả của cuộc trò chuyện",
-      "tabs": {
-        "overview": "Tổng quan",
-        "dataset": "Dataset",
-        "config": "Cấu hình",
-        "job": "Job",
-        "results": "Kết quả"
-      },
-      "empty": {
-        "dataset": "Chưa chọn dataset. Tải file lên, chọn từ kho của bạn, hoặc nhờ agent tìm.",
-        "config": "Chưa có cấu hình. Cấu hình xuất hiện khi Model Agent tạo và kiểm định xong.",
-        "job": "Chưa có job nào trong cuộc trò chuyện này. Các job cũ xem ở <link>Lịch sử huấn luyện</link>.",
-        "results": "Chưa có job nào hoàn tất trong cuộc trò chuyện này."
-      },
-      "overview": {
-        "dataset": "Dataset",
-        "config": "Cấu hình gần nhất",
-        "jobs": "Job",
-        "jobsSummary": "{active} đang chạy · {done} đã xong",
-        "latestResult": "Kết quả gần nhất",
-        "none": "Chưa có"
-      }
-    },
     "dataset": {
       "inUse": "Dataset đang dùng",
       "loading": "Đang tải…",
@@ -1506,6 +1478,96 @@
         "network": "Không kết nối được agent - thử lại.",
         "server": "Agent báo lỗi - thử lại sau.",
         "staleToken": "Phiên vừa được nạp lại trên server - đang làm mới thẻ, hãy bấm lại sau giây lát."
+      }
+    },
+    "workspace": {
+      "label": "Vùng thao tác",
+      "open": "Mở vùng thao tác",
+      "reopen": "Vùng thao tác ({count})",
+      "add": "Mở thêm màn hình",
+      "tabs": "Các màn hình đang mở",
+      "closeTab": "Đóng {name}",
+      "closeAll": "Đóng vùng thao tác",
+      "backToChat": "Quay lại chat",
+      "unread": "{count} mục mới trong chat",
+      "opened": "Đang xem {name}",
+      "closed": "Đã đóng vùng thao tác",
+      "crashed": "Màn hình này gặp lỗi. Chat và các màn hình khác vẫn dùng được.",
+      "views": {
+        "database": "Kết nối database",
+        "workflow": "Workflow",
+        "explanation": "Giải thích mô hình",
+        "dataset": "Dataset"
+      },
+      "badge": {
+        "running": "đang chạy",
+        "failed": "lỗi"
+      },
+      "offer": {
+        "databaseHint": "Mật khẩu chỉ nhập trong form, agent không nhìn thấy.",
+        "closed": "Mở",
+        "open": "Xem tab",
+        "shown": "Đang mở"
+      },
+      "menu": {
+        "data": "Dữ liệu",
+        "jobs": "Job trong phiên này",
+        "noDataset": "Chưa chọn dataset",
+        "noJob": "Chưa có job trong phiên này",
+        "noFinishedJob": "Chưa có job nào hoàn tất"
+      },
+      "locked": {
+        "busy": "Chờ agent trả lời xong.",
+        "expired": "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục."
+      },
+      "discard": {
+        "title": "Bỏ thông tin chưa lưu?",
+        "description": "Kết nối bạn đang nhập chưa được lưu.",
+        "keep": "Tiếp tục nhập",
+        "confirm": "Bỏ"
+      },
+      "job": {
+        "loading": "Đang tải job…",
+        "notFound": "Job này không còn tồn tại.",
+        "forbidden": "Bạn không có quyền xem job này.",
+        "loadFailed": "Không tải được job. {detail}",
+        "closeTab": "Đóng tab",
+        "retry": "Thử lại",
+        "live": "Cập nhật trực tiếp",
+        "polling": "Cập nhật mỗi 5 giây",
+        "lost": "Mất kết nối. Dữ liệu lúc {time}",
+        "finished": "Huấn luyện xong",
+        "viewExplanation": "Xem giải thích",
+        "noReason": "Không có lý do từ hệ thống."
+      },
+      "explanation": {
+        "viewWorkflow": "Xem workflow",
+        "refresh": "Tải lại",
+        "retrain": "Huấn luyện lại",
+        "retrainPrompt": "Huấn luyện lại mô hình trên dataset \"{name}\" với cùng cấu hình như job {id}.",
+        "draftBusy": "Ô nhập đang có nội dung. Gửi hoặc xoá nó trước.",
+        "timeSeries": "Chưa hỗ trợ giải thích cho mô hình chuỗi thời gian.",
+        "running": "Job đang chạy. Phần giải thích có sau khi huấn luyện xong.",
+        "jobFailed": "Job không hoàn tất nên không có mô hình để giải thích.",
+        "tooOld": "Job này huấn luyện trước khi có phần giải thích. Huấn luyện lại để xem.",
+        "stepFailed": "Bước tính giải thích bị lỗi: {detail}",
+        "stepFailedNoDetail": "Bước tính giải thích không hoàn tất."
+      },
+      "dataset": {
+        "title": "Dataset",
+        "typeNote": "Chỉ đổi cách liệt kê cột, không đổi cấu hình huấn luyện."
+      },
+      "database": {
+        "saved": "Kết nối đã lưu",
+        "loading": "Đang tải danh sách kết nối…",
+        "testing": "Đang kiểm tra kết nối…",
+        "connected": "Kết nối được, có {count} bảng.",
+        "notConnected": "Đã lưu nhưng chưa kết nối được.",
+        "edit": "Sửa kết nối",
+        "testAgain": "Kiểm tra lại",
+        "continue": "Tiếp tục với agent",
+        "browseImport": "Xem và nhập bảng",
+        "importOnly": "Agent chưa truy vấn được loại database này. Hãy nhập bảng thành dataset để dùng."
       }
     }
   },

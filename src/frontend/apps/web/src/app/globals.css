@@ -2522,6 +2522,11 @@
 
 
 /* Agent: thanh "đang chạy" không có % (backend không báo tiến độ huấn luyện). */
+/* Opacity only: a transform here would trap the full-screen (position: fixed) pipeline map */
+@keyframes agent-fade {
+  from { opacity: 0; }
+}
+
 @keyframes agent-indeterminate {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(300%); }

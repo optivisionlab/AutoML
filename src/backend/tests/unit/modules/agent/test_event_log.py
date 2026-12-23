@@ -36,6 +36,7 @@ SPEC_TYPES = {
     "action_pending", "action_resolved", "job_started", "job_watch", "job_status", "job_done", "job_failed",
     "job_watch_timeout", "job_watch_warning", "job_watch_resumed", "auto_activate_changed", "model_activation",
     "dataset_uploaded", "session_reset", "session_restored_partial",
+    "workspace_offered",
 }
 
 

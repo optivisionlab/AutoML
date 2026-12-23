@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { getSession } from "next-auth/react";
 import {
   AgentHttpError,
   defaultDatasetName,
@@ -176,6 +177,8 @@ export function useAgentSession(
   token: string,
   sessionIdFromUrl: string | null,
   onSessionChange: (sessionId: string | null, mode?: SessionUrlMode) => void,
+  /** Gọi ngay trước khi hook đổi phiên theo URL. */
+  onUrlSwitch: { readonly current: () => void },
 ) {
   const [items, setItems] = useState<ChatItem[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -729,8 +732,10 @@ export function useAgentSession(
       loading: loadingFor.current,
       shown: sessionRef.current,
     });
-    if (action === "open" || action === "clear") switchTo(rendered);
-  }, [sessionIdFromUrl, switchTo]);
+    if (action !== "open" && action !== "clear") return;
+    onUrlSwitch.current();
+    switchTo(rendered);
+  }, [onUrlSwitch, sessionIdFromUrl, switchTo]);
 
   // Trạng thái agent server. Upload vẫn chạy được khi LLM chưa cấu hình.
   useEffect(() => {
@@ -964,7 +969,8 @@ export function useAgentSession(
       } catch (error) {
         // Rời trang, hoặc đã sang cuộc trò chuyện khác (luồng bị huỷ): lượt vẫn chạy nốt trên server.
         if (unmounted.current || at !== epoch.current) return;
-        const trace = traceRef.current.steps.length || traceRef.current.jobIds.length ? traceRef.current : undefined;
+        const { steps, jobIds, workspaces } = traceRef.current;
+        const trace = steps.length || jobIds.length || workspaces.length ? traceRef.current : undefined;
         // Lượt đã tạo job - hoặc đã GỬI lệnh tạo job (start_training) mà chưa rõ kết quả - rồi
         // lỗi ở bước sau: gửi lại là có thể chạy thêm một job trùng hàng giờ.
         const triedTraining = traceRef.current.steps.some((step) => step.tools.some((tool) => tool.name === "start_training"));
@@ -1194,14 +1200,22 @@ export function useAgentSession(
       const patch = (change: Partial<PendingActionView>) =>
         setPendingActions((prev) => (prev[actionId] ? { ...prev, [actionId]: { ...prev[actionId], ...change } } : prev));
       patch({ status: "submitting", error: undefined });
-      const res = await postJson("/agent/confirm", {
-        session_id: session,
-        access_token: tokenRef.current,
-        action_id: actionId,
-        token: action.token,
-        decision,
-        auto_activate: action.kind === "train" && action.offersAutoActivate ? autoActivate : null,
-      }).catch(() => null);
+      const submit = (accessToken: string) =>
+        postJson("/agent/confirm", {
+          session_id: session,
+          access_token: accessToken,
+          action_id: actionId,
+          token: action.token,
+          decision,
+          auto_activate: action.kind === "train" && action.offersAutoActivate ? autoActivate : null,
+        }).catch(() => null);
+      let res = await submit(tokenRef.current);
+      if (res?.status === 401) {
+        // Token vừa hết hạn, SessionProvider chưa tới nhịp làm mới: server từ chối trước khi đụng tới thẻ, nên lấy
+        // token mới rồi gửi lại đúng một lần.
+        const fresh = (await getSession().catch(() => null))?.user?.access_token;
+        if (fresh && fresh !== tokenRef.current && !unmounted.current && at === epoch.current) res = await submit(fresh);
+      }
       if (unmounted.current) return "network";
       // Đã sang cuộc trò chuyện khác: thẻ này không còn trên màn hình.
       if (at !== epoch.current) return "gone";

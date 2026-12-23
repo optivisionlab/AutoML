@@ -907,9 +907,12 @@ def test_time_series_time_column_with_missing_timestamps_is_blocked():
 def test_job_started_event_carries_dataset_id(session, monkeypatch):
     monkeypatch.setattr(session.watcher, "watch", Mock(return_value=True))
     config_id = session.team.submit_config(session.api, "dataset-1", "y", ["x"], "accuracy", "classification")["config_id"]
+    session.team.handoff.profiles["dataset-1"] = {"dataset": {"name": "glass_train"}}
     train(session, session.api, config_id)
     [started] = [e for e in session.events.since(0) if e["type"] == "job_started"]
     assert started["dataset_id"] == "dataset-1" and started["config_id"] == config_id
+    # Tab Workflow và thẻ job hiện tên ngay lúc job còn chạy, kể cả khi nạp lại từ nhật ký.
+    assert started["dataset"] == "glass_train" and "dataset" in service.event_log.ALLOWED["job_started"]
 
 
 def test_secrets_are_redacted_from_exception_logs(monkeypatch, caplog):
@@ -4287,6 +4290,26 @@ def test_owner_cache_entries_expire():
     cache = service._OwnerCache()
     cache.put("t", "U", expires=5)
     assert cache.get("t", now=4) == "U" and cache.get("t", now=6) is None
+
+
+def test_owner_cache_does_not_outlive_the_token(monkeypatch):
+    # Token còn 10 giây: 20 giây sau phải hỏi lại backend, không dùng kết quả nhớ 60 giây - nếu không /agent/confirm
+    # tiêu mất thẻ xác nhận bằng một token đã hết hạn.
+    monkeypatch.setattr(service, "_owner_cache", service._OwnerCache())
+    clock = [1000.0]
+    monkeypatch.setattr(service.time, "time", lambda: clock[0])
+    payload = service.base64.urlsafe_b64encode(b'{"exp": 1010}').decode().rstrip("=")
+    token = f"h.{payload}.s"
+
+    def get_me(self):
+        if clock[0] >= 1010:
+            raise ApiError(401, "Invalid or expired token")
+        return {"_id": "user-1"}
+
+    monkeypatch.setattr(HAutoMLClient, "get_me", get_me)
+    assert service._owner_of(token) == "user-1"
+    clock[0] = 1020.0
+    assert service._owner_of(token) is None
 
 
 # ---------------------------------------------------------------- upload xác thực trước khi đọc body

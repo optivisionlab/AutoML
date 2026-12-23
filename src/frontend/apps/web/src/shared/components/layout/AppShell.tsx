@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Header from "@/shared/components/layout/header/Header";
+import { SideNavCollapseProvider, useSideNavState } from "@/shared/components/layout/sideNavCollapse";
 import Footer from "@/shared/components/layout/footer/Footer";
 import { Toaster } from "@/shared/components/ui/toaster";
 import AppLoading from "@/shared/components/common/AppLoading";
@@ -52,7 +53,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const currentPathname = pathname ?? "";
   const { data: session, status } = useSession();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sideNav = useSideNavState();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const isAuthRoute = authRoutes.has(currentPathname);
   const isLandingRoute = currentPathname === "/";
@@ -155,23 +156,26 @@ export default function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-svh bg-slate-50 text-automl-ink dark:bg-[#020617] dark:text-white">
       <SideNav
-        collapsed={sidebarCollapsed}
-        onCollapsedChange={setSidebarCollapsed}
+        collapsed={sideNav.collapsed}
+        instant={sideNav.instant}
         mobileOpen={mobileSidebarOpen}
         onMobileOpenChange={setMobileSidebarOpen}
       />
       <div
         className={cn(
-          "min-h-svh transition-[padding] duration-300",
-          sidebarCollapsed ? "lg:pl-24" : "lg:pl-72",
+          "min-h-svh",
+          !sideNav.instant && "transition-[padding] duration-300",
+          sideNav.collapsed ? "lg:pl-24" : "lg:pl-72",
         )}
       >
         <DashboardTopbar
-          sidebarCollapsed={sidebarCollapsed}
-          onDesktopSidebarToggle={() => setSidebarCollapsed((value) => !value)}
+          sidebarCollapsed={sideNav.collapsed}
+          onDesktopSidebarToggle={sideNav.toggle}
           onMobileSidebarOpen={() => setMobileSidebarOpen(true)}
         />
-        <main className="w-full px-4 pt-3 pb-6 sm:px-6 sm:pt-4 sm:pb-8 lg:px-8">{children}</main>
+        <main className="w-full px-4 pt-3 pb-6 sm:px-6 sm:pt-4 sm:pb-8 lg:px-8">
+          <SideNavCollapseProvider collapse={sideNav.collapse}>{children}</SideNavCollapseProvider>
+        </main>
       </div>
       <Toaster />
     </div>

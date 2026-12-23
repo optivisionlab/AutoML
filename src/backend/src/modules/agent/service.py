@@ -885,6 +885,18 @@ def _looks_like_jwt(token: str) -> bool:
     return bool(_JWT_SHAPE.match(token or ""))
 
 
+def _token_expiry(token: str) -> float:
+    """
+    `exp` của JWT (giây epoch); không đọc được thì vô hạn. Không kiểm chữ ký nên CHỈ dùng để rút ngắn cache của
+    token mà backend đã xác nhận, không dùng để tin token.
+    """
+    try:
+        payload = token.split(".")[1]
+        return float(json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return float("inf")
+
+
 def _owner_of(access_token: str) -> str | None:
     """
     user_id của token, do BACKEND xác nhận qua /me. Token sai/hết hạn -> None.
@@ -917,7 +929,9 @@ def _owner_of(access_token: str) -> str | None:
     owner = str(user.get("_id") or user.get("id") or "")
     if not owner:
         return None
-    _owner_cache.put(access_token, owner, now + _OWNER_CACHE_SECONDS)
+    # Không nhớ quá hạn của chính token: token vừa hết hạn mà vẫn qua cửa thì /agent/confirm tiêu mất thẻ xác nhận
+    # rồi mới hỏng vì backend trả 401.
+    _owner_cache.put(access_token, owner, min(now + _OWNER_CACHE_SECONDS, _token_expiry(access_token)))
     return owner
 
 
