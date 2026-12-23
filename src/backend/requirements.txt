@@ -28,7 +28,7 @@ aiomqtt==2.5.1
 ray==2.60.0
 
 # Database Drivers & Connectors
-sqlalchemy==2.0.30
+sqlalchemy==2.0.59
 psycopg2-binary==2.9.9
 pymysql==1.1.1
 cryptography==47.0.0

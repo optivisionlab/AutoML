@@ -12,6 +12,8 @@ from src.adapters.base import BaseDatabaseAdapter, DatabaseConfig
 class SnowflakeAdapter(BaseDatabaseAdapter):
     """Snowflake adapter (snowflake-sqlalchemy)."""
 
+    _identifier_preparer = None
+
     def __init__(self, config: DatabaseConfig):
         super().__init__(config)
 
@@ -46,6 +48,11 @@ class SnowflakeAdapter(BaseDatabaseAdapter):
         return create_engine(url, pool_pre_ping=True)
 
     def quote_identifier(self, identifier: str) -> str:
-        escaped = identifier.replace('"', '""')
-        return f'"{escaped}"'
+        # Delegate to SQLAlchemy's Snowflake preparer so reflected lowercase
+        # names (stored uppercase in Snowflake) stay unquoted while mixed-case,
+        # reserved, or special-character identifiers are double-quoted.
+        if self._identifier_preparer is None:
+            from snowflake.sqlalchemy.snowdialect import SnowflakeDialect
 
+            type(self)._identifier_preparer = SnowflakeDialect().identifier_preparer
+        return self._identifier_preparer.quote(identifier)

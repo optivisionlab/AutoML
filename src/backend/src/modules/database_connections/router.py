@@ -13,6 +13,8 @@ from src.modules.database_connections.schemas import (
     DescribeRequest,
     ImportRequest,
     ImportResult,
+    ImportTablesRequest,
+    ImportTablesResult,
     PreviewRequest,
     PreviewResult,
 )
@@ -123,3 +125,17 @@ async def import_query(
     service: ConnectionService = Depends(get_connection_service),
 ):
     return responses.BaseResponse(message="Query result imported as dataset", data=await service.import_preview(current_user, id, payload))
+
+
+@router.post("/{id}/import-tables", response_model=responses.BaseResponse[ImportTablesResult])
+async def import_tables(
+    payload: ImportTablesRequest,
+    id: str = Path(..., description="Connection ID"),
+    current_user: dict = Depends(dependencies.get_current_user),
+    service: ConnectionService = Depends(get_connection_service),
+):
+    result = await service.import_tables(current_user, id, payload)
+    return responses.BaseResponse(
+        message=f"Imported {result.total_imported} of {result.total_requested} tables",
+        data=result,
+    )

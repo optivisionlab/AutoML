@@ -7,7 +7,12 @@ import {
   type DatabaseConnectionTable,
   type DatabaseConnectionTestResult,
   type DatabaseConnectionUpdatePayload,
+  type DatabaseImportTablesData,
+  type DatabaseImportTablesPayload,
+  type DatabaseImportTablesResponse,
   type DatabaseTableDescription,
+  type DatabaseTableImportFailure,
+  type DatabaseTableImportItem,
 } from "@automl/domain";
 import { baseApi } from "./baseApi";
 
@@ -17,7 +22,12 @@ export type {
   DatabaseConnectionTable,
   DatabaseConnectionTestResult,
   DatabaseConnectionUpdatePayload,
+  DatabaseImportTablesData,
+  DatabaseImportTablesPayload,
+  DatabaseImportTablesResponse,
   DatabaseTableDescription,
+  DatabaseTableImportFailure,
+  DatabaseTableImportItem,
 };
 
 const BASE = "/api/v1/database-connections";
@@ -118,6 +128,19 @@ export const databaseConnectionApi = baseApi.injectEndpoints({
       transformResponse: (response: BaseResponse<DatabaseTableDescription>) =>
         response.data,
     }),
+
+    importDatabaseConnectionTables: builder.mutation<
+      DatabaseImportTablesData,
+      { id: string; payload: DatabaseImportTablesPayload }
+    >({
+      query: ({ id, payload }) => ({
+        url: `${BASE}/${enc(id)}/import-tables`,
+        method: "POST",
+        data: payload,
+      }),
+      transformResponse: (response: DatabaseImportTablesResponse) => response.data,
+      invalidatesTags: ["Dataset"],
+    }),
   }),
 });
 
@@ -129,4 +152,5 @@ export const {
   useTestDatabaseConnectionMutation,
   useGetDatabaseConnectionTablesQuery,
   useDescribeDatabaseTableMutation,
+  useImportDatabaseConnectionTablesMutation,
 } = databaseConnectionApi;

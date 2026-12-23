@@ -32,6 +32,17 @@ FROM base-worker AS base-backend
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
+# Install unixODBC and Microsoft ODBC Driver 18 for pyodbc / SQL Server connections
+RUN . /etc/os-release \
+    && curl -fsSL "https://packages.microsoft.com/config/debian/${VERSION_ID}/packages-microsoft-prod.deb" -o /tmp/packages-microsoft-prod.deb \
+    && dpkg -i /tmp/packages-microsoft-prod.deb \
+    && rm /tmp/packages-microsoft-prod.deb \
+    && apt-get update \
+    && mkdir -p /opt/microsoft/msodbcsql18 \
+    && echo YES > /opt/microsoft/msodbcsql18/ACCEPT_EULA \
+    && ACCEPT_EULA=Y apt-get install -y --no-install-recommends unixodbc msodbcsql18 \
+    && rm -rf /var/lib/apt/lists/*
+
 # ========================================================
 
 # 4. Test Stage: Run Unit Tests with pytest

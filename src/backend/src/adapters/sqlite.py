@@ -59,9 +59,8 @@ class SQLiteAdapter(BaseDatabaseAdapter):
         escaped = identifier.replace('"', '""')
         return f'"{escaped}"'
 
-    # ---- Endpoint cũ /datasets/database/* (giao diện còn dùng) đi qua bộ chạy an toàn, không qua
-    # SQLAlchemy: mở chỉ-đọc, tắt truy cập file/mạng ngoài, chạy trong tiến trình con có trần bộ nhớ
-    # và thời gian. Nhờ vậy một VIEW định nghĩa bằng read_csv('/file-ngoài') cũng không đọc được.
+    # Route direct adapter table reads through the isolated read-only runner (memory/time limits,
+    # external file access disabled) so even views cannot read files outside DB_SOURCE_FILES_DIR.
     def _safe(self):
         from pathlib import Path  # noqa: PLC0415
 

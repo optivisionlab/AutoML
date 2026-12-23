@@ -11,13 +11,7 @@ import {
   DatasetUploadPayload,
   GetDatasetsParams,
   StartTrainingResponse,
-  ConnectDBPayload,
-  ConnectDBResponse,
-  ImportDatabaseTablePayload,
-  ImportDatabaseTableResponse,
   ProblemMetricsResponse,
-  TableInfoRequest,
-  TableInfoResponse,
 } from "@automl/domain";
 import {
   buildDatasetUploadFormData,
@@ -164,55 +158,6 @@ export const createDatasetService = (client: AxiosInstance) => ({
       bodyPayload,
     );
     return res.data;
-  },
-
-  // 4.5 POST /api/v1/datasets/database/connect
-  connectDatabase: async (payload: ConnectDBPayload): Promise<ConnectDBResponse> => {
-    try {
-      const res = await client.post<ConnectDBResponse>("/api/v1/datasets/database/connect", payload);
-      return res.data;
-    } catch (err) {
-      // Fallback for legacy backend route if not yet migrated
-      try {
-        const fallbackRes = await client.post<ConnectDBResponse>("/connect-database", payload);
-        return fallbackRes.data;
-      } catch {
-        throw err;
-      }
-    }
-  },
-
-  // 4.6 POST /api/v1/datasets/database/table-info
-  getTableInfo: async (payload: TableInfoRequest): Promise<TableInfoResponse> => {
-    const res = await client.post<TableInfoResponse>(
-      "/api/v1/datasets/database/table-info",
-      payload,
-    );
-    return res.data;
-  },
-
-  // 4.7 POST /api/v1/datasets/database/import
-  importDatabaseTable: async (
-    payload: ImportDatabaseTablePayload,
-  ): Promise<ImportDatabaseTableResponse> => {
-    try {
-      const res = await client.post<ImportDatabaseTableResponse>(
-        "/api/v1/datasets/database/import",
-        payload,
-      );
-      return res.data;
-    } catch (err) {
-      // Fallback for legacy backend route if not yet migrated
-      try {
-        const fallbackRes = await client.post<ImportDatabaseTableResponse>(
-          "/import-database-table",
-          payload,
-        );
-        return fallbackRes.data;
-      } catch {
-        throw err;
-      }
-    }
   },
 
   // Legacy compatibility methods

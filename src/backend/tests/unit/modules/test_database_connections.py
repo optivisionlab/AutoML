@@ -23,7 +23,14 @@ from src.core import dependencies
 from src.core.exceptions import CustomException
 from src.main import app
 from src.modules.database_connections import router as router_module
-from src.modules.database_connections.schemas import ConnectionCreate, ConnectionUpdate, DescribeRequest, ImportRequest
+from src.modules.database_connections.schemas import (
+    ConnectionCreate,
+    ConnectionUpdate,
+    DescribeRequest,
+    ImportRequest,
+    ImportTablesRequest,
+    TableImportItem,
+)
 from src.modules.database_connections.service import ConnectionService
 from src.modules.datasets.service import DatasetService
 from tests.database_sources import FakeConnectionRepository, FakeDatasetRepository, glass_frame, make_duckdb, make_sqlite
@@ -605,3 +612,200 @@ async def test_prune_does_not_delete_a_preview_claimed_for_import_in_between():
     await repo.prune_previews("u1", expired_before=0.0, keep=1)
     left = sorted(d["created_at"] for d in previews.find())
     assert 0.0 in left and 2.0 in left and 1.0 not in left
+
+
+async def test_import_tables_batch_sqlite_partial_failure(env):
+    service, dataset_repo, uploads = env
+    public = await _create(service, db_type="sqlite", database="glass.sqlite")
+    result = await service.import_tables(
+        USER,
+        public.id,
+        ImportTablesRequest(
+            tables=[
+                TableImportItem(table_name="glass", data_name="glass_batch", public=True),
+                TableImportItem(table_name="missing_tbl", data_name="missing_ds"),
+            ]
+        ),
+    )
+    assert result.total_requested == 2
+    assert result.total_imported == 1
+    assert result.total_failed == 1
+    assert result.imported[0].dataName == "glass_batch"
+    assert result.failed[0].table_name == "missing_tbl"
+    assert len(uploads) == 1
+    assert dataset_repo.datasets[0]["source"]["kind"] == "database_table"
+    assert dataset_repo.datasets[0]["public"] is True
+
+
+async def test_import_tables_mongodb(env):
+    service, dataset_repo, uploads = env
+    public = await _create(service, db_type="mongodb", database="lab", host="localhost")
+    result = await service.import_tables(
+        USER,
+        public.id,
+        ImportTablesRequest(tables=[TableImportItem(table_name="glass", data_name="mongo_glass")]),
+    )
+    assert result.total_imported == 1 and result.total_failed == 0
+    stored = pd.read_parquet(io.BytesIO(next(iter(uploads.values()))))
+    assert len(stored) == len(glass_frame())
+    assert dataset_repo.datasets[0]["source"]["db_type"] == "mongodb"
+
+
+async def test_import_tables_extra_sql_adapter_reuses_connection_and_blocks_free_query(env, monkeypatch):
+    service, dataset_repo, uploads = env
+    monkeypatch.setattr(settings.DATABASE_SOURCES, "SQL_ALLOWED_HOSTS", "mssql.internal:1433")
+
+    events = []
+
+    class FakeAdapter:
+        def __init__(self, config):
+            events.append(("create", config))
+            self.config = config
+
+        def test_connection(self):
+            events.append(("test", None))
+            return True
+
+        def get_tables(self):
+            return ["orders", "customers"]
+
+        def get_table_schema(self, table_name):
+            return {"table_name": table_name, "columns": [{"name": "id", "type": "INT"}, {"name": "val", "type": "FLOAT"}]}
+
+        def fetch_table_to_dataframe(self, table_name, limit=50000):
+            events.append(("fetch", table_name, limit))
+            if table_name == "customers":
+                raise RuntimeError("permission denied")
+            return pd.DataFrame({"id": [1, 2], "val": [3.5, 4.5]})
+
+        def dispose(self):
+            events.append(("dispose", None))
+
+    monkeypatch.setattr(
+        "src.modules.database_connections.service.DatabaseAdapterFactory.create",
+        lambda config: FakeAdapter(config),
+    )
+
+    public = await service.create_connection(
+        USER,
+        ConnectionCreate(
+            name="Warehouse MSSQL",
+            db_type="mssql",
+            database="sales",
+            host="mssql.internal",
+            port=1433,
+            username="reader",
+            password="pw",
+            schema_name="dbo",
+            extra_params={"TrustServerCertificate": False},
+        ),
+    )
+    stored = service.repo.connections[public.id]
+    assert stored["extra_params"] == {"trust_server_certificate": False}
+    assert "trust_server_certificate" not in public.model_dump_json()
+
+    assert await service.list_tables(USER, public.id) == {
+        "tables": [{"name": "orders", "kind": "table"}, {"name": "customers", "kind": "table"}]
+    }
+    described = await service.describe_table(USER, public.id, DescribeRequest(table="orders", sample_rows=2))
+    assert len(described["rows"]) == 2 and described["schema_inferred"] is False
+
+    with pytest.raises(CustomException) as exc:
+        await service.preview_query(USER, public.id, {"kind": "sql", "sql": "SELECT * FROM orders"})
+    assert exc.value.status_code == 400 and exc.value.error_code == "UNSAFE_QUERY"
+
+    events.clear()
+    result = await service.import_tables(
+        USER,
+        public.id,
+        ImportTablesRequest(
+            tables=[
+                TableImportItem(table_name="orders", data_name="orders_ds"),
+                TableImportItem(table_name="customers", data_name="customers_ds"),
+            ]
+        ),
+    )
+    assert result.total_imported == 1 and result.total_failed == 1
+    assert sum(1 for e in events if e[0] == "create") == 1
+    assert sum(1 for e in events if e[0] == "dispose") == 1
+    assert len(uploads) == 1 and dataset_repo.datasets[0]["source"]["table_name"] == "orders"
+
+
+async def test_extra_sql_validation_and_bigquery_cred_file_restriction(env, monkeypatch):
+    service, _, _ = env
+    monkeypatch.setattr(settings.DATABASE_SOURCES, "SQL_ALLOWED_HOSTS", "acct.snowflakecomputing.com:443")
+
+    # Reject unknown extra_params key
+    with pytest.raises(CustomException) as exc:
+        await _create(service, db_type="sqlite", database="glass.sqlite", extra_params={"evil": "x"})
+    assert exc.value.status_code == 400
+
+    # Reject BigQuery credential file outside DB_SOURCE_FILES_DIR
+    with pytest.raises(CustomException) as exc:
+        await service.create_connection(
+            USER,
+            ConnectionCreate(
+                name="BQ bad",
+                db_type="bigquery",
+                database="my-proj",
+                extra_params={"cred_file_path": "/etc/passwd"},
+            ),
+        )
+    assert exc.value.status_code == 400
+
+    # Accept BigQuery without host/username/password
+    bq = await service.create_connection(
+        USER,
+        ConnectionCreate(
+            name="BQ ok",
+            db_type="bigquery",
+            database="my-proj",
+            schema_name="analytics",
+            extra_params={"dataset_id": "analytics"},
+        ),
+    )
+    assert bq.db_type == "bigquery" and bq.database_label == "my-proj.analytics"
+
+    # Reject mismatched Snowflake host and extra_params.account
+    with pytest.raises(CustomException) as exc:
+        await service.create_connection(
+            USER,
+            ConnectionCreate(
+                name="Snow bad",
+                db_type="snowflake",
+                database="DB",
+                host="acct.snowflakecomputing.com",
+                port=443,
+                username="reader",
+                extra_params={"account": "other.snowflakecomputing.com"},
+            ),
+        )
+    assert exc.value.status_code == 400
+
+
+async def test_import_tables_http_endpoint_and_legacy_routes_removed(env):
+    service, _, _ = env
+    public = await _create(service, db_type="sqlite", database="glass.sqlite")
+
+    app.dependency_overrides[dependencies.get_current_user] = lambda: USER
+    app.dependency_overrides[router_module.get_connection_service] = lambda: service
+    try:
+        client = TestClient(app)
+        resp = client.post(
+            f"/api/v1/database-connections/{public.id}/import-tables",
+            json={"tables": [{"table_name": "glass", "data_name": "http_glass"}]},
+        )
+        assert resp.status_code == 200
+        body = resp.json()["data"]
+        assert body["total_imported"] == 1 and body["total_failed"] == 0
+
+        routes = set(app.openapi()["paths"].keys())
+        for removed in (
+            "/api/v1/datasets/database/connect",
+            "/api/v1/datasets/database/table-info",
+            "/api/v1/datasets/database/import",
+            "/api/v1/datasets/database/import-multiple",
+        ):
+            assert removed not in routes
+    finally:
+        app.dependency_overrides.clear()
