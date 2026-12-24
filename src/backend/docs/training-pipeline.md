@@ -69,7 +69,7 @@ Khi job lỗi hoặc bị hủy, `error` gốc và node đang chạy nhận `fai
 | `save_result` | `bucket_name` | `object_name` |
 | `explain` | `method`, `scoring`, `data`, `n_rows`, `n_repeats`, `random_state` | `model_name`, `baseline_score`, `features`, `effects`, `errors`, `warnings` ([explanations.md](explanations.md)) |
 
-- `split_holdout_data` là `skipped` khi chiến lược CV không tách holdout (≤ 10.000 dòng); khi đó `holdout_rows` là `0`.
+- `split_holdout_data` luôn là `succeeded` sau khi đã chọn và áp dụng chiến lược chia dữ liệu / CV (chỉ `skipped` khi bước trước như `preprocessing` bị lỗi chưa chạy tới bước này); khi chiến lược CV không tách holdout (≤ 10.000 dòng) thì `params.has_holdout` là `false` và `holdout_rows` là `0`.
 - `class_distribution`: số dòng của từng nhãn (dạng chuỗi) với classification, `null` với bài toán khác.
 - `model_selection.params.metrics` là `{metric: "minimize" | "maximize"}`; `cv` gồm `name`, `n_splits`, `n_repeats`, `description`.
 

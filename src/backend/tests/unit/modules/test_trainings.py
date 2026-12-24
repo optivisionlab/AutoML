@@ -523,7 +523,7 @@ class TestTrainingPipelineTracking(unittest.IsolatedAsyncioTestCase):
 
         pipeline = tracker.to_dict()
         models = pipeline["train"]["output"]["models"]
-        self.assertEqual(pipeline["split_holdout_data"]["status"], "skipped")
+        self.assertEqual(pipeline["split_holdout_data"]["status"], "succeeded")
         self.assertEqual(pipeline["split_holdout_data"]["name"], "ContinuousRepeatedStratifiedKFold")
         self.assertEqual(pipeline["split_holdout_data"]["params"]["name"], "ContinuousRepeatedStratifiedKFold")
         self.assertFalse(pipeline["split_holdout_data"]["params"]["has_holdout"])
