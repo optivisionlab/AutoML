@@ -1,4 +1,5 @@
 # Standard Libraries
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -7,6 +8,8 @@ from typing import Any, Optional
 import pandas as pd
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+
+logger = logging.getLogger(__name__)
 
 
 # --- 1. Standard adapter exceptions ---
@@ -78,8 +81,9 @@ class BaseDatabaseAdapter(ABC):
             with self.engine.connect() as conn:
                 conn.execute(text(self.get_test_query()))
             return True
-        except Exception as e:
-            raise DatabaseConnectionError(f"Could not connect to the database: {str(e)}") from e
+        except Exception:
+            logger.warning("Adapter test_connection failed for db_type=%s", self.config.db_type, exc_info=True)
+            raise DatabaseConnectionError("Could not connect to the database.") from None
 
     def get_tables(self) -> list[str]:
         """List table names (views included when available)."""
@@ -98,8 +102,9 @@ class BaseDatabaseAdapter(ABC):
                     views = []
                 all_tables = set(tables + views)
                 return sorted(list(all_tables))
-        except Exception as e:
-            raise DatabaseConnectionError(f"Failed to list tables: {str(e)}") from e
+        except Exception:
+            logger.warning("Adapter get_tables failed for db_type=%s", self.config.db_type, exc_info=True)
+            raise DatabaseConnectionError("Failed to list tables.") from None
 
     def get_full_table_name(self, table_name: str) -> str:
         """Prefix the table name with schema_name when a schema is set."""
@@ -138,8 +143,9 @@ class BaseDatabaseAdapter(ABC):
         try:
             with self.engine.connect() as conn:
                 return pd.read_sql(text(query), con=conn)
-        except Exception as e:
-            raise QueryExecutionError(f"Failed to read table '{table_name}': {str(e)}") from e
+        except Exception:
+            logger.warning("Adapter fetch_table_to_dataframe failed for db_type=%s", self.config.db_type, exc_info=True)
+            raise QueryExecutionError(f"Failed to read table '{table_name}'.") from None
 
     # Dialect sqlglot cho bộ kiểm truy vấn an toàn; engine chưa có chính sách đọc riêng thì từ chối.
     query_dialect: Optional[str] = None
@@ -155,8 +161,12 @@ class BaseDatabaseAdapter(ABC):
 
         if not self.query_dialect:
             raise UnsafeQueryError(f"Chưa hỗ trợ truy vấn tự do cho loại database '{self.config.db_type}'.")
+        cap = 1000 if limit is None else int(limit)
+        if cap < 0:
+            raise ValueError("limit must be non-negative.")
         validated = validate_sql(sql, self.query_dialect, self.get_tables())
-        cap = int(limit or 1000)
+        if cap == 0:
+            return pd.DataFrame()
         with self.engine.connect() as conn:
             return pd.read_sql(text(validated.limited(cap)), con=conn)
 
@@ -176,7 +186,8 @@ class BaseDatabaseAdapter(ABC):
             except Exception as e:
                 if isinstance(e, TableNotFoundError):
                     raise
-                raise TableNotFoundError(f"Table or view '{table_name}' does not exist in the database: {str(e)}") from e
+                logger.warning("Adapter get_table_schema failed for db_type=%s", self.config.db_type, exc_info=True)
+                raise TableNotFoundError(f"Table or view '{table_name}' does not exist in the database.") from None
 
             return {
                 "table_name": table_name,

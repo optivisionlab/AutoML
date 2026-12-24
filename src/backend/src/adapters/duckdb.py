@@ -37,9 +37,7 @@ class DuckDBAdapter(BaseDatabaseAdapter):
 
     def create_engine(self) -> Engine:
         if self.config.database != ":memory:" and not os.path.exists(self.config.database):
-            raise DatabaseConnectionError(
-                f"DuckDB database file '{self.config.database}' does not exist on the server."
-            )
+            raise DatabaseConnectionError("DuckDB database file does not exist on the server.")
         url = self.get_connection_url()
         is_read_only = self.config.extra_params.get("read_only", True) if self.config.database != ":memory:" else False
         connect_args = {"read_only": is_read_only} if is_read_only else {}
@@ -81,23 +79,40 @@ class DuckDBAdapter(BaseDatabaseAdapter):
         columns = duckdb_columns(self._safe(), table_name)
         return {"table_name": table_name, "columns": [{"name": c["name"], "type": c["type"]} for c in columns]}
 
-    def fetch_table_to_dataframe(self, table_name: str, limit: int = 50000):
+    def _execute_isolated(self, sql: str, limit: int, error_prefix: str):
         import pandas as pd  # noqa: PLC0415
-        from src.adapters.base import QueryExecutionError, TableNotFoundError  # noqa: PLC0415
+        from src.adapters.base import QueryExecutionError  # noqa: PLC0415
         from src.adapters.query_policy import validate_sql  # noqa: PLC0415
-        from src.adapters.query_runner import QueryFailedError, QueryTimeoutError, quote_identifier, run_duckdb  # noqa: PLC0415
+        from src.adapters.query_runner import QueryFailedError, QueryTimeoutError, run_duckdb  # noqa: PLC0415
         from src.config import settings  # noqa: PLC0415
+
+        if limit < 0:
+            raise ValueError("limit must be non-negative.")
+        tables = self.get_tables()
+        query = validate_sql(sql, self.query_dialect, tables)
+        if limit == 0:
+            return pd.DataFrame()
+        sources = settings.DATABASE_SOURCES
+        max_bytes = sources.IMPORT_MAX_BYTES if limit > sources.PREVIEW_MAX_ROWS else sources.PREVIEW_MAX_BYTES
+        try:
+            result = run_duckdb(self._safe(), query, {}, limit, sources.QUERY_TIMEOUT_SECONDS, max_bytes=max_bytes)
+        except QueryTimeoutError as error:
+            raise QueryExecutionError(f"{error_prefix} (timeout): {error}") from error
+        except QueryFailedError as error:
+            raise QueryExecutionError(f"{error_prefix}: {error}") from error
+        return pd.DataFrame(result.rows, columns=result.columns)
+
+    def fetch_table_to_dataframe(self, table_name: str, limit: int = 50000):
+        from src.adapters.base import TableNotFoundError  # noqa: PLC0415
+        from src.adapters.query_runner import quote_identifier  # noqa: PLC0415
 
         tables = self.get_tables()
         canonical = next((t for t in tables if t == table_name), None) or \
             next((t for t in tables if t.lower() == table_name.lower()), None)
         if canonical is None:
             raise TableNotFoundError(f"Table or view '{table_name}' does not exist in the database.")
-        query = validate_sql(f"SELECT * FROM {quote_identifier(canonical)}", self.query_dialect, tables)
-        sources = settings.DATABASE_SOURCES
-        try:
-            result = run_duckdb(self._safe(), query, {}, int(limit), sources.QUERY_TIMEOUT_SECONDS * 3,
-                               max_bytes=sources.IMPORT_MAX_BYTES)
-        except (QueryFailedError, QueryTimeoutError) as error:
-            raise QueryExecutionError(f"Failed to read table '{table_name}': {error}") from error
-        return pd.DataFrame(result.rows, columns=result.columns)
+        return self._execute_isolated(f"SELECT * FROM {quote_identifier(canonical)}", int(limit), f"Failed to read table '{table_name}'")
+
+    def run_sql(self, sql: str, limit: int | None = 1000):
+        cap = 1000 if limit is None else int(limit)
+        return self._execute_isolated(sql, cap, "Failed to run SQL query")

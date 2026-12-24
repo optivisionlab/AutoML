@@ -98,6 +98,8 @@ class DatabaseSourceSettings(CommonSettings):
     MONGO_ALLOWED_HOSTS: str = Field(default="", validation_alias="DB_SOURCE_MONGO_ALLOWED_HOSTS")
     SQL_ALLOWED_HOSTS: str = Field(default="", validation_alias="DB_SOURCE_SQL_ALLOWED_HOSTS")
     QUERY_TIMEOUT_SECONDS: float = Field(default=10.0, validation_alias="DB_SOURCE_QUERY_TIMEOUT_SECONDS")
+    # Keep 1536 MiB default for DoS containment (covers IMPORT_MAX_ROWS=50k incl. DuckDB).
+    # For DuckDB imports >= 200k rows under RLIMIT_AS, override DB_SOURCE_WORKER_MEMORY_MB=3072.
     WORKER_MEMORY_MB: int = Field(default=1536, validation_alias="DB_SOURCE_WORKER_MEMORY_MB")
     PREVIEW_MAX_ROWS: int = 100
     PREVIEW_MAX_BYTES: int = 8 * 1024 * 1024
