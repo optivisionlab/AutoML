@@ -248,9 +248,20 @@ class TrainingService:
 
         if tracker:
             split_output = {"train_rows": data_summary["train_rows"], "holdout_rows": data_summary["holdout_rows"]}
+            split_node = tracker.node("split_holdout_data")
+            split_node["name"] = cv_config.name
+            split_node["params"] = {
+                "name": cv_config.name,
+                "tier": cv_config.tier,
+                "has_holdout": cv_config.has_holdout,
+                "n_splits": cv_config.n_splits,
+                "n_repeats": cv_config.n_repeats,
+                "test_size": cv_config.test_size,
+                "description": cv_config.description,
+                "method": "train_test_split" if cv_config.has_holdout else cv_config.name,
+            }
             tracker.start("split_holdout_data")
             if cv_config.has_holdout:
-                tracker.node("split_holdout_data")["params"] = {"method": "train_test_split", "test_size": cv_config.test_size}
                 tracker.finish("split_holdout_data", split_output)
             else:
                 tracker.skip("split_holdout_data", split_output)

@@ -524,6 +524,9 @@ class TestTrainingPipelineTracking(unittest.IsolatedAsyncioTestCase):
         pipeline = tracker.to_dict()
         models = pipeline["train"]["output"]["models"]
         self.assertEqual(pipeline["split_holdout_data"]["status"], "skipped")
+        self.assertEqual(pipeline["split_holdout_data"]["name"], "ContinuousRepeatedStratifiedKFold")
+        self.assertEqual(pipeline["split_holdout_data"]["params"]["name"], "ContinuousRepeatedStratifiedKFold")
+        self.assertFalse(pipeline["split_holdout_data"]["params"]["has_holdout"])
         self.assertEqual(pipeline["split_holdout_data"]["output"]["holdout_rows"], 0)
         self.assertEqual(pipeline["preprocessing"]["status"], "succeeded")
         self.assertEqual(len(pipeline["preprocessing"]["output"]["column_types"]["numeric"]), 10)
@@ -648,6 +651,11 @@ class TestTrainingPipelineTracking(unittest.IsolatedAsyncioTestCase):
         model = pipeline["train"]["output"]["models"]["GaussianNB"]
         counts = df["label"].value_counts()
         self.assertEqual(pipeline["split_holdout_data"]["status"], "succeeded")
+        self.assertEqual(pipeline["split_holdout_data"]["name"], "TrainTestSplit+StratifiedKFold")
+        self.assertEqual(pipeline["split_holdout_data"]["params"]["name"], "TrainTestSplit+StratifiedKFold")
+        self.assertTrue(pipeline["split_holdout_data"]["params"]["has_holdout"])
+        self.assertEqual(pipeline["split_holdout_data"]["params"]["method"], "train_test_split")
+        self.assertEqual(pipeline["split_holdout_data"]["params"]["test_size"], 0.2)
         self.assertEqual(pipeline["split_holdout_data"]["output"]["holdout_rows"], 2098)
         self.assertEqual(pipeline["preprocessing"]["output"]["dropped_rows"], 10)
         self.assertEqual(pipeline["preprocessing"]["output"]["class_distribution"],

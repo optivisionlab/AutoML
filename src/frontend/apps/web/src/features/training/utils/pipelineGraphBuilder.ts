@@ -801,7 +801,18 @@ export const buildProgressMapFromPipeline = (
       : defaultMeta
         ? [...defaultMeta.depends_on]
         : [];
-    const nodeName = typeof raw.name === "string" ? raw.name : defaultMeta?.name || key;
+    const cvMeta = (pipeline.model_selection?.params as Record<string, unknown> | undefined)?.cv as
+      | Record<string, unknown>
+      | undefined;
+    const splitStrategyName =
+      key === "split_holdout_data"
+        ? (typeof raw.params?.name === "string" && raw.params.name.trim()) ||
+          (typeof cvMeta?.name === "string" && cvMeta.name.trim()) ||
+          undefined
+        : undefined;
+    const nodeName =
+      splitStrategyName ||
+      (typeof raw.name === "string" ? raw.name : defaultMeta?.name || key);
     const nodeKind = typeof raw.kind === "string" ? raw.kind : defaultMeta?.kind || "step";
 
     // Detailed mode: Expand preprocessing column-type sub-branches (numeric / categorical / text)
@@ -1091,7 +1102,15 @@ export const buildProgressMapFromPipeline = (
       }
     } else if (key === "split_holdout_data") {
       if (splitSkipped) {
-        stageMetricBadge = "Bỏ qua (≤ 10k dòng)";
+        const nSplits = raw.params?.n_splits ?? cvMeta?.n_splits;
+        const nRepeats = raw.params?.n_repeats ?? cvMeta?.n_repeats;
+        if (typeof nSplits === "number" && typeof nRepeats === "number") {
+          stageMetricBadge = `${nSplits}×${nRepeats} folds (CV)`;
+        } else if (typeof nSplits === "number") {
+          stageMetricBadge = `${nSplits} folds (CV)`;
+        } else {
+          stageMetricBadge = "Không tách holdout";
+        }
       } else if (raw.output?.train_rows != null && raw.output?.holdout_rows != null) {
         stageMetricBadge = `${formatPipelineValue(raw.output.train_rows)} / ${formatPipelineValue(raw.output.holdout_rows)}`;
       }
@@ -1105,6 +1124,13 @@ export const buildProgressMapFromPipeline = (
       if (mCount > 0) stageMetricBadge = `${mCount} mô hình`;
     }
 
+    const nodeParams =
+      key === "split_holdout_data" && cvMeta && Object.keys(raw.params || {}).length === 0
+        ? { ...cvMeta }
+        : key === "split_holdout_data" && cvMeta
+          ? { ...cvMeta, ...(raw.params || {}) }
+          : raw.params || {};
+
     intermediateNodes.push({
       id: key,
       originalKey: key,
@@ -1116,7 +1142,7 @@ export const buildProgressMapFromPipeline = (
       started_at: raw.started_at,
       finished_at: raw.finished_at,
       error: raw.error,
-      params: raw.params || {},
+      params: nodeParams,
       output: raw.output || {},
       result: resultObj,
       subtitle: getKindBadgeLabel(nodeKind),
