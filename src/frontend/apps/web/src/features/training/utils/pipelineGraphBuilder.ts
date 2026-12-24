@@ -782,13 +782,31 @@ export const buildProgressMapFromPipeline = (
   const prepSubNodeIds: string[] = [];
   const trainTerminalBranchIds: string[] = [];
 
-  const splitSkipped = normalizeNodeStatus(pipeline.split_holdout_data?.status) === "skipped";
+  const splitRaw = pipeline.split_holdout_data;
+  const cvMeta = (pipeline.model_selection?.params as Record<string, unknown> | undefined)?.cv as
+    | Record<string, unknown>
+    | undefined;
+  const splitHasCvInfo = Boolean(
+    (typeof splitRaw?.params?.name === "string" && splitRaw.params.name.trim()) ||
+      (typeof cvMeta?.name === "string" && cvMeta.name.trim()) ||
+      typeof splitRaw?.output?.train_rows === "number",
+  );
+  const splitRawStatus = normalizeNodeStatus(splitRaw?.status);
+  // Treat legacy jobs saved with `skipped` as done when CV/split metadata proves the step ran.
+  const splitDisplayStatus: ProgressMapNodeStatus =
+    splitRawStatus === "skipped" && splitHasCvInfo ? "done" : splitRawStatus;
+  const splitNoHoldout =
+    typeof splitRaw?.params?.has_holdout === "boolean"
+      ? !splitRaw.params.has_holdout
+      : typeof splitRaw?.output?.holdout_rows === "number"
+        ? splitRaw.output.holdout_rows === 0
+        : splitRawStatus === "skipped";
   const resolvedHoldoutForBest = resolvePipelineHoldoutScores(pipeline);
   const hasHoldoutPath =
     mode === "detailed" &&
-    Boolean(pipeline.split_holdout_data) &&
-    !splitSkipped &&
-    (Boolean(pipeline.split_holdout_data?.output?.holdout_rows) ||
+    Boolean(splitRaw) &&
+    !splitNoHoldout &&
+    (Boolean(splitRaw?.output?.holdout_rows) ||
       Boolean(resolvedHoldoutForBest) ||
       pipeline.select_best?.output?.score_source === "holdout");
 
@@ -801,9 +819,6 @@ export const buildProgressMapFromPipeline = (
       : defaultMeta
         ? [...defaultMeta.depends_on]
         : [];
-    const cvMeta = (pipeline.model_selection?.params as Record<string, unknown> | undefined)?.cv as
-      | Record<string, unknown>
-      | undefined;
     const splitStrategyName =
       key === "split_holdout_data"
         ? (typeof raw.params?.name === "string" && raw.params.name.trim()) ||
@@ -1096,12 +1111,13 @@ export const buildProgressMapFromPipeline = (
     }
 
     let stageMetricBadge: string | undefined;
+    let stageSubtitle = getKindBadgeLabel(nodeKind);
     if (key === "read_dataset") {
       if (raw.output?.n_rows != null && raw.output?.n_columns != null) {
         stageMetricBadge = `${formatPipelineValue(raw.output.n_rows)} × ${raw.output.n_columns} cột`;
       }
     } else if (key === "split_holdout_data") {
-      if (splitSkipped) {
+      if (splitNoHoldout) {
         const nSplits = raw.params?.n_splits ?? cvMeta?.n_splits;
         const nRepeats = raw.params?.n_repeats ?? cvMeta?.n_repeats;
         if (typeof nSplits === "number" && typeof nRepeats === "number") {
@@ -1109,10 +1125,18 @@ export const buildProgressMapFromPipeline = (
         } else if (typeof nSplits === "number") {
           stageMetricBadge = `${nSplits} folds (CV)`;
         } else {
-          stageMetricBadge = "Không tách holdout";
+          stageMetricBadge = "Chỉ dùng CV";
         }
-      } else if (raw.output?.train_rows != null && raw.output?.holdout_rows != null) {
-        stageMetricBadge = `${formatPipelineValue(raw.output.train_rows)} / ${formatPipelineValue(raw.output.holdout_rows)}`;
+        stageSubtitle = "Không tách holdout";
+      } else {
+        if (raw.output?.train_rows != null && raw.output?.holdout_rows != null) {
+          stageMetricBadge = `${formatPipelineValue(raw.output.train_rows)} / ${formatPipelineValue(raw.output.holdout_rows)}`;
+        }
+        const testSize = raw.params?.test_size ?? cvMeta?.test_size;
+        stageSubtitle =
+          typeof testSize === "number" && testSize > 0 && testSize < 1
+            ? `Holdout ${Math.round(testSize * 100)}%`
+            : "Tách holdout";
       }
     } else if (key === "model_selection") {
       const mCount = extractCandidateModelNames(pipeline).length;
@@ -1136,7 +1160,7 @@ export const buildProgressMapFromPipeline = (
       originalKey: key,
       name: nodeName,
       kind: nodeKind,
-      status: normalizeNodeStatus(raw.status),
+      status: key === "split_holdout_data" ? splitDisplayStatus : normalizeNodeStatus(raw.status),
       depends_on: depends,
       dashed_depends_on: dashedDepends.length > 0 ? dashedDepends : undefined,
       started_at: raw.started_at,
@@ -1145,7 +1169,7 @@ export const buildProgressMapFromPipeline = (
       params: nodeParams,
       output: raw.output || {},
       result: resultObj,
-      subtitle: getKindBadgeLabel(nodeKind),
+      subtitle: stageSubtitle,
       metricBadge: stageMetricBadge,
       modelsList: key === "train" ? normalizeModelsRecord(raw.output?.models ?? raw.models) : undefined,
       holdoutScores: key === "select_best" ? resolvedHoldoutForBest : null,

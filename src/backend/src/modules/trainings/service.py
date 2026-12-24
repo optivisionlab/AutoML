@@ -261,10 +261,8 @@ class TrainingService:
                 "method": "train_test_split" if cv_config.has_holdout else cv_config.name,
             }
             tracker.start("split_holdout_data")
-            if cv_config.has_holdout:
-                tracker.finish("split_holdout_data", split_output)
-            else:
-                tracker.skip("split_holdout_data", split_output)
+            # Mark finished even when no holdout split is created, since the CV strategy step ran.
+            tracker.finish("split_holdout_data", split_output)
             tracker.node("preprocessing")["params"].update({"target": target_col, "list_feature": feature_names})
             tracker.finish("preprocessing", {
                 "dropped_rows": data_summary["dropped_rows"],

@@ -691,4 +691,92 @@ describe("buildProgressMapFromPipeline & buildFallbackPipelineFromJob", () => {
       "split_holdout_data",
     ]);
   });
+
+  it("displays split_holdout_data as done with clear holdout/no-holdout labels", () => {
+    const legacyNoHoldout: PipelineData = {
+      job_id: "job-legacy-cv",
+      version: "2.0.0",
+      mode: "automl",
+      status: "succeeded",
+      read_dataset: {
+        name: "Read dataset",
+        kind: "data_loading",
+        depends_on: [],
+        status: "succeeded",
+        params: {},
+        output: { n_rows: 214, n_columns: 10 },
+      },
+      split_holdout_data: {
+        name: "Split holdout data",
+        kind: "data_splitting",
+        depends_on: ["read_dataset"],
+        status: "skipped",
+        params: {},
+        output: { train_rows: 214, holdout_rows: 0 },
+      },
+      preprocessing: {
+        name: "Preprocessing",
+        kind: "preprocessing",
+        depends_on: ["split_holdout_data"],
+        status: "succeeded",
+        params: { target: "type" },
+        output: { dropped_rows: 0, n_features: 9 },
+      },
+      model_selection: {
+        name: "Model selection",
+        kind: "model_selection",
+        depends_on: ["preprocessing"],
+        status: "succeeded",
+        params: {
+          cv: { name: "RepeatedStratifiedKFold", n_splits: 5, n_repeats: 5 },
+          model_names: ["RandomForestClassifier"],
+          metric_sort: "accuracy",
+        },
+        output: {},
+      },
+      select_best: {
+        name: "Select best model",
+        kind: "model_selection",
+        depends_on: ["model_selection"],
+        status: "succeeded",
+        params: {},
+        output: { best_model: "RandomForestClassifier", score_source: "cv" },
+      },
+    };
+
+    const cvMap = buildProgressMapFromPipeline(legacyNoHoldout, { mode: "detailed" });
+    const cvNode = cvMap.nodes.find((n) => n.id === "split_holdout_data");
+    assert.equal(cvNode?.status, "done");
+    assert.equal(cvNode?.label, "RepeatedStratifiedKFold");
+    assert.equal(cvNode?.metricBadge, "5×5 folds (CV)");
+    assert.equal(cvNode?.subtitle, "Không tách holdout");
+    assert.equal(cvMap.nodes.find((n) => n.id === "select_best")?.dashedParentIds, undefined);
+
+    const withHoldout: PipelineData = {
+      ...legacyNoHoldout,
+      job_id: "job-holdout",
+      split_holdout_data: {
+        name: "TrainTestSplit+StratifiedKFold",
+        kind: "data_splitting",
+        depends_on: ["read_dataset"],
+        status: "succeeded",
+        params: {
+          name: "TrainTestSplit+StratifiedKFold",
+          has_holdout: true,
+          test_size: 0.2,
+          n_splits: 5,
+        },
+        output: { train_rows: 8392, holdout_rows: 2098 },
+      },
+    };
+
+    const holdoutMap = buildProgressMapFromPipeline(withHoldout, { mode: "detailed" });
+    const holdoutNode = holdoutMap.nodes.find((n) => n.id === "split_holdout_data");
+    assert.equal(holdoutNode?.status, "done");
+    assert.equal(holdoutNode?.metricBadge, "8,392 / 2,098");
+    assert.equal(holdoutNode?.subtitle, "Holdout 20%");
+    assert.deepEqual(holdoutMap.nodes.find((n) => n.id === "select_best")?.dashedParentIds, [
+      "split_holdout_data",
+    ]);
+  });
 });
