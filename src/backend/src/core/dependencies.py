@@ -50,7 +50,10 @@ async def get_current_user(
     # Standardize IDs
     user['_id'] = str(user['_id'])
 
-    if user.get('avatar'):
+    avatar = user.get('avatar')
+    if avatar and avatar.startswith(("http://", "https://")):
+        pass  # Google avatar: already a public URL, the proxy endpoint cannot read it
+    elif avatar:
         user['avatar'] = f"{settings.REDIRECT_URI}/api/v1/users/{user['_id']}/avatar"
     else:
         user['avatar'] = None
